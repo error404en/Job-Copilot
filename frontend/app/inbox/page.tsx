@@ -29,6 +29,10 @@ export default function LeadInboxPage() {
   const [isParsing, setIsParsing] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [leadSearch, setLeadSearch] = useState('')
+  const [leadStatusFilter, setLeadStatusFilter] = useState<'all' | 'scored' | 'promoted'>('all')
+  const [leadPage, setLeadPage] = useState(1)
+  const LEADS_PER_PAGE = 10
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Fetch parsed opportunities
@@ -213,6 +217,33 @@ export default function LeadInboxPage() {
     ]
   }, [oppsData])
 
+  const filteredOpportunities = useMemo(() => {
+    return opportunities.filter((l: any) => {
+      if (leadStatusFilter === 'promoted' && l.status !== 'Promoted') return false
+      if (leadStatusFilter === 'scored' && l.status === 'Promoted') return false
+      if (leadSearch.trim()) {
+        const q = leadSearch.toLowerCase().trim()
+        return (
+          (l.title || '').toLowerCase().includes(q) ||
+          (l.company || '').toLowerCase().includes(q) ||
+          (l.source || '').toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [opportunities, leadSearch, leadStatusFilter])
+
+  useEffect(() => {
+    setLeadPage(1)
+  }, [leadSearch, leadStatusFilter])
+
+  const leadTotalPages = Math.max(1, Math.ceil(filteredOpportunities.length / LEADS_PER_PAGE))
+  const safeLeadPage = Math.min(leadPage, leadTotalPages)
+  const paginatedOpportunities = useMemo(() => {
+    const start = (safeLeadPage - 1) * LEADS_PER_PAGE
+    return filteredOpportunities.slice(start, start + LEADS_PER_PAGE)
+  }, [filteredOpportunities, safeLeadPage])
+
   return (
     <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans">
       <main className="max-w-[1360px] mx-auto px-4 sm:px-8 py-10 flex flex-col gap-9">
@@ -249,8 +280,8 @@ export default function LeadInboxPage() {
 
         {/* 2-Column Responsive Workspace */}
         <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* Left Column: Input Panel */}
-          <section className="glass w-full lg:flex-[1.1] min-w-0 p-7 flex flex-col gap-4 rounded-2xl">
+          {/* Left Column: Input Panel (sticky on desktop so scrolling leads never leaves a void) */}
+          <section className="glass w-full lg:flex-[1.05] lg:sticky lg:top-20 min-w-0 p-7 flex flex-col gap-4 rounded-2xl">
             <label htmlFor="leads" className="font-mono text-xs uppercase tracking-wider text-[#A8A59D]">
               Paste links or job text
             </label>
@@ -340,16 +371,41 @@ export default function LeadInboxPage() {
           </section>
 
           {/* Right Column: Parsed Leads List */}
-          <section aria-label="Parsed leads" className="w-full lg:flex-[1] min-w-0 flex flex-col gap-3.5">
-            <div className="flex justify-between items-baseline px-1">
+          <section aria-label="Parsed leads" className="w-full lg:flex-[1.05] min-w-0 flex flex-col gap-3.5">
+            <div className="flex flex-wrap justify-between items-center gap-2 px-1">
               <span className="font-mono text-xs uppercase tracking-wider text-[#A8A59D]">
-                Parsed leads ({opportunities.length})
+                Parsed leads ({filteredOpportunities.length})
               </span>
-              <span className="font-serif text-2xl text-[#A9A59C]">{opportunities.length}</span>
+              <div className="flex items-center gap-1.5">
+                {(['all', 'scored', 'promoted'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setLeadStatusFilter(st)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize cursor-pointer border transition ${
+                      leadStatusFilter === st
+                        ? 'bg-[#F3EFE7] text-[#0A0A0C] border-[#F3EFE7] font-semibold'
+                        : 'bg-white/5 text-[#C9C6BE] border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
             </div>
 
+            <input
+              type="text"
+              value={leadSearch}
+              onChange={(e) => setLeadSearch(e.target.value)}
+              placeholder="Filter parsed leads by company, role, or source..."
+              className="h-10 px-4 rounded-full bg-white/[0.04] border border-white/[0.1] text-xs text-[#F3EFE7] placeholder:text-[#8E8C86] outline-none focus:border-[#8C97FF]"
+            />
+
             <div className="flex flex-col gap-3">
-              {opportunities.map((l: any) => (
+              {paginatedOpportunities.map((l: any) => {
+                const isDbLead = !String(l.id).startsWith('lead-')
+                return (
                 <div
                   key={l.id}
                   className="glass p-5 rounded-2xl flex items-center gap-4 border border-white/10 hover:border-white/20 transition"
@@ -362,19 +418,39 @@ export default function LeadInboxPage() {
                   </span>
 
                   <div className="flex-1 min-w-0 flex flex-col gap-1">
-                    <span className="text-base font-semibold text-[#F3EFE7] tracking-tight">{l.title}</span>
+                    <span className="text-base font-semibold text-[#F3EFE7] tracking-tight truncate">{l.title}</span>
                     <span className="text-xs text-[#C9C6BE]">
                       {l.company} · {l.source}
                     </span>
 
-                    <div className="flex items-center gap-2 pt-1.5">
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
                       <Link
-                        href={`/?q=${encodeURIComponent(l.company)}`}
+                        href={l.jobId ? `/jobs/${l.jobId}` : `/?q=${encodeURIComponent(l.company)}`}
                         className="text-xs font-mono text-[#8C97FF] hover:underline flex items-center gap-1"
                       >
-                        <span>View in Jobs Feed</span>
+                        <span>{l.jobId ? 'Open Studio' : 'View in Feed'}</span>
                         <ArrowRight className="w-3 h-3" />
                       </Link>
+                      {isDbLead && !l.jobId && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => saveOppMutation.mutate(l.id)}
+                            disabled={saveOppMutation.isPending}
+                            className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer transition"
+                          >
+                            Save to Feed
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => rejectOppMutation.mutate(l.id)}
+                            disabled={rejectOppMutation.isPending}
+                            className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-white/5 text-[#A8A59D] border border-white/10 hover:text-rose-300 hover:border-rose-500/30 cursor-pointer transition"
+                          >
+                            Archive
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -389,12 +465,34 @@ export default function LeadInboxPage() {
                     {l.status}
                   </span>
                 </div>
-              ))}
+              )})}
             </div>
 
-            {opportunities.length === 0 && (
+            {leadTotalPages > 1 && (
+              <div className="flex items-center justify-between pt-2 text-xs">
+                <button
+                  type="button"
+                  disabled={safeLeadPage <= 1}
+                  onClick={() => setLeadPage((p) => Math.max(1, p - 1))}
+                  className="h-8 px-3.5 rounded-full border border-white/15 bg-white/5 text-[#F3EFE7] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  ← Prev
+                </button>
+                <span className="font-mono text-[#A8A59D]">Page {safeLeadPage} of {leadTotalPages}</span>
+                <button
+                  type="button"
+                  disabled={safeLeadPage >= leadTotalPages}
+                  onClick={() => setLeadPage((p) => Math.min(leadTotalPages, p + 1))}
+                  className="h-8 px-3.5 rounded-full border border-white/15 bg-white/5 text-[#F3EFE7] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  Next →
+                </button>
+              </div>
+            )}
+
+            {filteredOpportunities.length === 0 && (
               <div className="border border-dashed border-white/20 rounded-2xl p-6 text-sm text-[#A8A59D] leading-relaxed">
-                Nothing parsed yet. Paste a job link or text snippet on the left and select Parse leads.
+                Nothing matches right now. Paste a job link or text snippet on the left and select Parse leads.
               </div>
             )}
           </section>

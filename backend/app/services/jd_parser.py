@@ -3,6 +3,104 @@ from datetime import datetime, timezone
 from app.services.llm_client import generate_structured
 from app.models.job import ParsedJob
 
+_SENIOR_TITLE_RE = re.compile(
+    r'\b('
+    r'senior|sr\.?|staff|principal|distinguished|fellow|architect|'
+    r'lead|tech\s+lead|team\s+lead|manager|director|head\s+of|vp|vice\s+president|chief|'
+    r'l[4-9]|e[5-9]|ic[3-9]|'
+    r'(?:sde|swe|engineer|developer|scientist|analyst)\s*[-–—]?\s*(?:ii|iii|iv|2|3|4)|'
+    r'level\s*[2-9]|mid[- ]senior'
+    r')\b',
+    re.IGNORECASE,
+)
+
+
+def extract_min_years_required(raw_text: str) -> int:
+    """
+    Extracts the minimum years of experience explicitly demanded by a job description.
+    Handles ASCII '-' and unicode '–'/'—' ranges (e.g. '3–5 years', '5+ years', 'minimum 3 years').
+    Returns 0 for explicit entry-level ranges (e.g. '0-2 years', '0-3 years') or when unstated.
+    """
+    if not raw_text:
+        return 0
+    text = raw_text.lower()
+
+    # Check explicit ranges first (lower bound governs eligibility)
+    range_pat = (
+        r'\b(\d+)\s*\+?\s*(?:to|[-–—])\s*(\d+)\s*\+?\s*(?:years?|yrs?)\b'
+        r'(?:\s+of)?(?:\s+(?:relevant|work|professional|industry|hands[- ]on|technical|engineering|software|backend|frontend|full[- ]?stack|ml|ai|data|tax|direct|production|commercial))?'
+        r'(?:\s+(?:experience|exp))?'
+    )
+    range_mins = []
+    # Strip matched range spans before scanning standalone single thresholds so
+    # the upper bound of "0–3 years experience" is never misread as "3 years experience".
+    text_without_ranges = text
+    for m in re.finditer(range_pat, text):
+        lo = int(m.group(1))
+        hi = int(m.group(2))
+        if 0 <= lo <= 20 and hi >= lo:
+            range_mins.append(lo)
+            text_without_ranges = text_without_ranges.replace(m.group(0), " ")
+
+    # Check explicit single-threshold experience requirements
+    single_pats = [
+        r'(?:minimum|at\s+least|min\.?|requires?|requiring|with|have|having)\s+(?:of\s+)?(\d+)\s*\+?\s*(?:years?|yrs?)\b(?:\s+of)?(?:\s+[a-z\-]+){0,3}\s*(?:experience|exp)',
+        r'\b(\d+)\s*\+\s*(?:years?|yrs?)\b(?:\s+of)?(?:\s+[a-z\-]+){0,3}\s*(?:experience|exp)',
+        r'\b(\d+)\s*(?:years?|yrs?)\s+(?:of\s+)?(?:relevant|work|professional|industry|hands[- ]on|technical|engineering|software|production|commercial)?\s*(?:experience|exp)\b',
+    ]
+    single_vals = []
+    for pat in single_pats:
+        for m in re.finditer(pat, text_without_ranges):
+            v = int(m.group(1))
+            if 0 < v <= 20:
+                single_vals.append(v)
+
+    if range_mins:
+        # If there is an explicit 0-X entry range AND no higher standalone requirement (e.g. 5+ years), keep 0
+        min_range = min(range_mins)
+        if min_range == 0 and not any(v >= 3 for v in single_vals):
+            return 0
+        if single_vals:
+            return max(min_range, max(single_vals)) if min_range >= 3 else (max(single_vals) if any(v >= 3 for v in single_vals) else min_range)
+        return min_range
+
+    if single_vals:
+        return max(single_vals)
+
+    return 0
+
+
+def is_entry_level_eligible(
+    role_title: str,
+    raw_jd: str = "",
+    seniority_required: str = "",
+    min_years_experience: int = None,
+) -> tuple[bool, str]:
+    """
+    Single source of truth for whether a job is eligible for a 0 YoE / entry-level / early-career candidate.
+    Rejects Senior/Staff/Principal/Lead/Manager/Director/L4+/SDE-II/SDE-III/Engineer-II+ titles
+    and any posting explicitly demanding 3+ years of experience.
+    """
+    title = (role_title or "").strip()
+    sen = (seniority_required or "").strip().lower()
+
+    if sen in ("senior", "staff", "principal", "lead", "manager", "director"):
+        return False, f"Marked as {sen} level"
+
+    if title:
+        m = _SENIOR_TITLE_RE.search(title)
+        if m:
+            matched_token = m.group(1)
+            # Avoid false positive on e.g. 'Intern' or 'Lead generation'? 'lead' in eng titles is senior.
+            return False, f"Title indicates experienced role ('{matched_token}')"
+
+    yoe = min_years_experience if isinstance(min_years_experience, int) and min_years_experience > 0 else extract_min_years_required(raw_jd)
+    if yoe >= 3:
+        return False, f"Requires {yoe}+ years of experience"
+
+    return True, "Eligible for entry-level / early-career"
+
+
 def parse_job_description_deterministic(raw_text: str) -> ParsedJob:
     """
     High-precision deterministic rule-based extractor that accurately parses JD text
@@ -115,10 +213,14 @@ def parse_job_description_deterministic(raw_text: str) -> ParsedJob:
         seniority = "senior"
         min_years_experience = 5
         is_senior_title = True
+    elif re.search(r'\b(l4|l5|e5|ic3|ic4|(?:sde|swe|engineer|developer|scientist|analyst)\s*[-–—]?\s*(?:ii|iii|iv|2|3|4)|level\s*[2-9]|mid[- ]senior)\b', title_lower):
+        seniority = "senior"
+        min_years_experience = 3
+        is_senior_title = True
 
     # Step B: Check Explicit Years of Experience in Text
-    # Matches "5+ years", "6+ years of experience", "minimum 3 years", "8-10 years", "0-2 years"
-    range_pat = r'(\d+)\+?\s*(?:to|-)\s*(\d+)\+?\s*(?:years?|yrs)\b(?:\s+of)?(?:\s+(?:relevant|work|professional|industry|hands-on|technical|engineering|tax|direct))?(?:\s+experience)?'
+    # Matches "5+ years", "6+ years of experience", "minimum 3 years", "8–10 years", "0-2 years"
+    range_pat = r'(\d+)\+?\s*(?:to|[-–—])\s*(\d+)\+?\s*(?:years?|yrs)\b(?:\s+of)?(?:\s+(?:relevant|work|professional|industry|hands[- ]on|technical|engineering|tax|direct))?(?:\s+experience)?'
     range_match = re.search(range_pat, full_text_lower)
     
     if range_match:

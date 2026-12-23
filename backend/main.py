@@ -7,7 +7,7 @@ if hasattr(sys.stderr, 'reconfigure'):
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import jobs, profile, auto_apply, resumes, research, applications, companies, chat, inbox, coach
+from app.api import jobs, profile, auto_apply, resumes, research, applications, companies, chat, inbox, coach, startups, local_jobs
 from app.services.scheduler import start_scheduler
 from contextlib import asynccontextmanager
 from slowapi.errors import RateLimitExceeded
@@ -44,6 +44,8 @@ app.include_router(research.router, prefix="/api/research", tags=["Research"])
 app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
 app.include_router(coach.router, prefix="/api/coach", tags=["Coach"])
 app.include_router(inbox.router, prefix="/api/inbox", tags=["Inbox"])
+app.include_router(startups.router, prefix="/api/startups", tags=["Startups"])
+app.include_router(local_jobs.router, prefix="/api/local", tags=["Local Jobs"])
 
 @app.api_route("/", methods=["GET", "HEAD"])
 def root():

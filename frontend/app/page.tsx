@@ -485,6 +485,18 @@ function JobsFeedDashboard() {
   const [bookmarkedMap, setBookmarkedMap] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
+  const [entryLevelOnly, setEntryLevelOnly] = useState(true)
+  const [optimizeMsg, setOptimizeMsg] = useState<string | null>(null)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(15)
+  const [showBackToTop, setShowBackToTop] = useState(false)
+  const listTopRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const onScroll = () => setShowBackToTop(window.scrollY > 450)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   // Sync state to URL without reloading so Back/Forward preserves exact filters
   useEffect(() => {
@@ -544,19 +556,19 @@ function JobsFeedDashboard() {
     },
   })
 
-  // Candidate Data (uses real profile if signed in; generic fallback if not)
+  // Candidate Data (uses real profile if signed in; no hardcoded personal fallbacks)
   const candidateData = useMemo(() => {
     if (isSignedIn && profile) {
       return {
-        fullName: `${profile.first_name || 'Shreyansh'} ${profile.last_name || 'Bhadani'}`.trim(),
-        email: profile.email || 'shreyanshbhadani@gmail.com',
-        phone: profile.phone || '8377074973',
-        location: profile.base_location || 'Noida, Delhi NCR',
-        linkedin: profile.linkedin_url || 'https://linkedin.com/in/shreyansh-bhadani-77bb28329',
-        github: profile.github_url || 'https://github.com/error404en',
-        portfolio: profile.portfolio_url || 'https://shreyansh-37.vercel.app/',
-        roles: (profile.target_roles && profile.target_roles.length > 0 ? profile.target_roles : ['Backend Engineer', 'Generative AI Engineer', 'AI Engineer']).join(', '),
-        expectedCtc: '₹6.0L+ Base Floor',
+        fullName: `${profile.first_name || ''} ${profile.last_name || ''}`.trim(),
+        email: profile.email || '',
+        phone: profile.phone || '',
+        location: profile.base_location || '',
+        linkedin: profile.linkedin_url || '',
+        github: profile.github_url || '',
+        portfolio: profile.portfolio_url || '',
+        roles: (profile.target_roles && profile.target_roles.length > 0 ? profile.target_roles : []).join(', '),
+        expectedCtc: profile.pay_floor_ncr_remote ? `₹${Math.round(profile.pay_floor_ncr_remote / 100000)}L+ Base Floor` : '',
       }
     }
     return {
@@ -644,6 +656,43 @@ function JobsFeedDashboard() {
     },
   })
 
+  // Clean Senior / 3+ YoE Roles & Rescore Mutation
+  const optimizeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch('/api/jobs/copilot-optimize', { method: 'POST' })
+      if (!res.ok) throw new Error('Failed to optimize and clean feed')
+      return res.json()
+    },
+    onSuccess: (data) => {
+      setOptimizeMsg(data.message || `Cleaned ${data.cleaned_count || 0} ineligible senior roles & rescored ${data.scored_count || 0}.`)
+      refetchJobs()
+      setTimeout(() => setOptimizeMsg(null), 6000)
+    },
+    onError: () => {
+      setOptimizeMsg('Could not clean & rescore feed right now.')
+    },
+  })
+
+  // Honest score helper (never invents 88/90/80 for unscored roles)
+  const getJobScore = (j: any): number | null => {
+    if (typeof j?.match_score === 'number') return j.match_score
+    const aScore = j?.job_analyses?.[0]?.match_score
+    if (typeof aScore === 'number') return aScore
+    return null
+  }
+
+  // Client-side backup eligibility check (mirrors backend is_entry_level_eligible)
+  const SENIOR_TITLE_RX = /\b(senior|sr\.?|staff|principal|distinguished|fellow|architect|lead|tech\s+lead|team\s+lead|manager|director|head\s+of|vp|vice\s+president|chief|l[4-9]|e[5-9]|ic[3-9]|(?:sde|swe|engineer|developer|scientist|analyst)\s*[-–—]?\s*(?:ii|iii|iv|2|3|4)|level\s*[2-9]|mid[- ]senior)\b/i
+  const isJobEntryEligible = (j: any): boolean => {
+    if (j?.entry_level_eligible === false) return false
+    if (j?.seniority_fit === 'underqualified' || j?.job_analyses?.[0]?.seniority_fit === 'underqualified') return false
+    if (j?.disqualification_reason === 'seniority_mismatch' || j?.job_analyses?.[0]?.disqualification_reason === 'seniority_mismatch') return false
+    if ((j?.seniority_required || '').toLowerCase() === 'senior') return false
+    if (typeof j?.min_years_experience === 'number' && j.min_years_experience >= 3) return false
+    if (SENIOR_TITLE_RX.test(j?.role_title || '')) return false
+    return true
+  }
+
   // All jobs array (uses authenticated jobs, or fallback to sample jobs)
   const allJobs = useMemo(() => {
     if (isSignedIn && Array.isArray(jobs) && jobs.length > 0) {
@@ -672,10 +721,14 @@ function JobsFeedDashboard() {
       const rawJd = (j.raw_jd || '').toLowerCase()
       const location = (j.location || '').toLowerCase()
       const skills = (j.matched_skills || j.required_skills || []).join(' ').toLowerCase()
-      const score = typeof j.match_score === 'number' ? j.match_score : 80
+      const rawScore = getJobScore(j)
+      const score = rawScore ?? -1
 
       // 0. Filter invalid titles / non-job placeholders
       if (title.includes('top secret') || title.includes('placeholder')) return false
+
+      // 0b. Entry-Level Only Gate (hides 3+/5+ YoE & Senior/Staff/Lead/II/III/IV roles by default)
+      if (entryLevelOnly && !isJobEntryEligible(j)) return false
 
       // 1. Category / Tab filter
       if (filterCategory === 'Backend') {
@@ -692,6 +745,10 @@ function JobsFeedDashboard() {
         if (!bookmarkedMap[j.id]) return false
       } else if (filterCategory === 'Unread') {
         if (isViewed(j.id)) return false
+      } else if (filterCategory === 'Funded Startups') {
+        const src = (j.source || '').toLowerCase()
+        const portal = (j.source_type || '').toLowerCase()
+        if (src !== 'funded_startup' && portal !== 'ashby') return false
       }
 
       // 2. Role Type filter (Internship vs Full-Time)
@@ -771,6 +828,8 @@ function JobsFeedDashboard() {
       const scoreB = typeof b.match_score === 'number' ? b.match_score : 80
 
       if (sortBy === 'score') {
+        const scoreA = getJobScore(a) ?? -1
+        const scoreB = getJobScore(b) ?? -1
         return scoreB - scoreA
       }
       if (sortBy === 'newest') {
@@ -797,7 +856,11 @@ function JobsFeedDashboard() {
     })
 
     return list
-  }, [allJobs, filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, searchQuery, sortBy, bookmarkedMap, isViewed])
+  }, [allJobs, entryLevelOnly, filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, searchQuery, sortBy, bookmarkedMap, isViewed])
+
+  const hiddenSeniorCount = useMemo(() => {
+    return allJobs.filter((j: any) => !isJobEntryEligible(j)).length
+  }, [allJobs])
 
   // Set default selection
   useEffect(() => {
@@ -848,8 +911,13 @@ function JobsFeedDashboard() {
     return allJobs.filter((j: any) => !!bookmarkedMap[j.id]).length
   }, [allJobs, bookmarkedMap])
 
+  const startupCount = useMemo(() => {
+    return allJobs.filter((j: any) => (j.source || '').toLowerCase() === 'funded_startup' || (j.source_type || '').toLowerCase() === 'ashby').length
+  }, [allJobs])
+
   const filterChips = useMemo(() => [
     { id: 'All', label: 'All' },
+    { id: 'Funded Startups', label: 'Funded Startups', count: startupCount },
     { id: 'Backend', label: 'Backend' },
     { id: 'Full-stack', label: 'Full-stack' },
     { id: 'AI / ML', label: 'AI / ML' },
@@ -857,7 +925,25 @@ function JobsFeedDashboard() {
     { id: 'Internships', label: 'Internships' },
     { id: 'Bookmarked', label: 'Bookmarked', count: bookmarkedCount },
     { id: 'Unread', label: 'Unread', count: unreadCount },
-  ], [bookmarkedCount, unreadCount])
+  ], [startupCount, bookmarkedCount, unreadCount])
+
+  // Reset pagination when any filter/search/sort changes
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [entryLevelOnly, filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, searchQuery, sortBy, pageSize])
+
+  const totalPages = Math.max(1, Math.ceil(filteredJobs.length / pageSize))
+  const safePage = Math.min(currentPage, totalPages)
+  const pageStartIdx = (safePage - 1) * pageSize
+  const paginatedJobs = useMemo(() => {
+    return filteredJobs.slice(pageStartIdx, pageStartIdx + pageSize)
+  }, [filteredJobs, pageStartIdx, pageSize])
+
+  const goToPage = (p: number) => {
+    const next = Math.max(1, Math.min(totalPages, p))
+    setCurrentPage(next)
+    listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const secondaryActiveCount = useMemo(() => {
     return [
@@ -907,9 +993,12 @@ function JobsFeedDashboard() {
     setTimeout(() => setCopiedKey(null), 2000)
   }
 
-  const activeScore = typeof activeJob?.match_score === 'number' ? activeJob.match_score : 90
-  const activeColor = colorForScore(activeScore)
-  const activeVerdict = activeJob?.verdict || verdictForScore(activeScore)
+  const activeScore = activeJob ? getJobScore(activeJob) : null
+  const activeColor = activeScore !== null ? colorForScore(activeScore) : '#A8A59D'
+  const activeVerdict =
+    activeJob?.verdict === 'skip' && activeJob?.disqualification_reason === 'seniority_mismatch'
+      ? 'Skipped — requires experienced/senior background beyond 0 YoE target.'
+      : activeJob?.verdict || (activeScore !== null ? verdictForScore(activeScore) : 'Pending fit analysis — click Open Studio to score.')
 
   return (
     <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans selection:bg-[#2F3DFF]/30">
@@ -994,7 +1083,40 @@ function JobsFeedDashboard() {
             </div>
 
             {/* Fast Toolbar Actions on Right */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/* Entry-Level Only Toggle (ON by default for 0 YoE candidates) */}
+              <button
+                type="button"
+                onClick={() => setEntryLevelOnly((v) => !v)}
+                className={`inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 rounded-full text-xs font-medium border transition cursor-pointer ${
+                  entryLevelOnly
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold'
+                    : 'bg-white/5 border-white/10 text-[#C9C6BE] hover:bg-white/10'
+                }`}
+                title="Hide roles requiring 3+ / 5+ years of experience or Senior/Staff/II/III/IV titles"
+              >
+                <span>{entryLevelOnly ? '✓ Entry-Level (0–2 yrs)' : 'Showing All Levels'}</span>
+                {entryLevelOnly && hiddenSeniorCount > 0 && (
+                  <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-black/30 text-emerald-200">
+                    -{hiddenSeniorCount} sr
+                  </span>
+                )}
+              </button>
+
+              {/* Clean Senior & Rescore Button */}
+              {isSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => optimizeMutation.mutate()}
+                  disabled={optimizeMutation.isPending}
+                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 rounded-full text-xs font-mono uppercase tracking-wider bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition cursor-pointer disabled:opacity-60"
+                  title="Remove ineligible 3+/5+ YoE roles and re-score inflated matches"
+                >
+                  <Sparkles className={`w-3.5 h-3.5 ${optimizeMutation.isPending ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">{optimizeMutation.isPending ? 'Cleaning...' : 'Clean Senior'}</span>
+                </button>
+              )}
+
               {/* Fleet Sync Button */}
               <button
                 onClick={() => syncMutation.mutate()}
@@ -1235,7 +1357,49 @@ function JobsFeedDashboard() {
         {/* Workspace: 2-column Grid Layout (Guarantees non-squished 420px inspector) */}
         <div className={`grid grid-cols-1 ${isInspectorOpen ? 'lg:grid-cols-[1fr_460px] xl:grid-cols-[1fr_490px]' : ''} gap-6 items-start w-full`}>
           {/* Left Column: Matched Jobs List */}
-          <section aria-label="Matched jobs" className="min-w-0 flex flex-col gap-3 w-full">
+          <section ref={listTopRef} aria-label="Matched jobs" className="min-w-0 flex flex-col gap-3 w-full scroll-mt-24">
+            {/* Top Pagination & Density Controls */}
+            {filteredJobs.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-[#A8A59D]">
+                <span>
+                  Showing <strong className="text-[#F3EFE7]">{pageStartIdx + 1}–{Math.min(pageStartIdx + pageSize, filteredJobs.length)}</strong> of <strong className="text-[#F3EFE7]">{filteredJobs.length}</strong> roles
+                </span>
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5">
+                    <span>Per page</span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => setPageSize(Number(e.target.value))}
+                      className="bg-[#0A0B0F] border border-white/15 rounded-lg px-2 py-0.5 text-xs text-[#F3EFE7] outline-none cursor-pointer"
+                    >
+                      <option value={15}>15</option>
+                      <option value={30}>30</option>
+                      <option value={50}>50</option>
+                    </select>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(safePage - 1)}
+                      className="px-2 py-1 rounded-lg border border-white/10 bg-white/5 text-[#C9C6BE] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Prev
+                    </button>
+                    <span className="font-mono px-1.5 text-[#F3EFE7]">{safePage}/{totalPages}</span>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(safePage + 1)}
+                      className="px-2 py-1 rounded-lg border border-white/10 bg-white/5 text-[#C9C6BE] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Empty State */}
             {filteredJobs.length === 0 && !isJobsLoading && (
               <div className="glass p-12 text-center flex flex-col items-center gap-3 rounded-2xl">
@@ -1250,16 +1414,23 @@ function JobsFeedDashboard() {
             )}
 
             {/* Jobs List */}
+            {optimizeMsg && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                <Check className="w-4 h-4 shrink-0" />
+                <span>{optimizeMsg}</span>
+              </div>
+            )}
             <div className="flex flex-col gap-3">
-              {filteredJobs.map((j: any) => {
-                const score = typeof j.match_score === 'number' ? j.match_score : 88
+              {paginatedJobs.map((j: any) => {
+                const rawScore = getJobScore(j)
+                const score = rawScore ?? 0
                 const isSelected = activeJob?.id === j.id
                 const rel = getJobReleaseInfo(j)
                 const comp = getJobCompensation(j)
                 const mode = getJobWorkMode(j)
                 const isTracked = !!trackedJobsMap[j.id]
                 const isBookmarked = !!bookmarkedMap[j.id]
-                const color = colorForScore(score)
+                const color = rawScore !== null ? colorForScore(rawScore) : '#52525B'
                 const cgpaCutoff = getJobCgpaCutoff(j)
 
                 return (
@@ -1308,7 +1479,7 @@ function JobsFeedDashboard() {
                         title="Open Studio View"
                       >
                         <div className="font-serif w-full h-full rounded-full bg-[#0A0B0F] flex items-center justify-center text-2xl text-[#F3EFE7]">
-                          {score}
+                          {rawScore !== null ? rawScore : '—'}
                         </div>
                       </Link>
 
@@ -1477,6 +1648,48 @@ function JobsFeedDashboard() {
                 )
               })}
             </div>
+
+            {/* Bottom Pagination Bar */}
+            {totalPages > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 pb-4 px-1 text-xs">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => goToPage(safePage - 1)}
+                  className="h-9 px-4 rounded-full border border-white/15 bg-white/5 text-[#F3EFE7] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed transition"
+                >
+                  ← Previous
+                </button>
+                <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 2)
+                    .map((p, idx, arr) => (
+                      <span key={p} className="inline-flex items-center gap-1.5">
+                        {idx > 0 && p - arr[idx - 1] > 1 && <span className="text-[#A8A59D]">…</span>}
+                        <button
+                          type="button"
+                          onClick={() => goToPage(p)}
+                          className={`w-8 h-8 rounded-full font-mono text-xs transition cursor-pointer ${
+                            p === safePage
+                              ? 'bg-[#F3EFE7] text-[#0A0A0C] font-bold'
+                              : 'bg-white/5 border border-white/10 text-[#C9C6BE] hover:bg-white/10'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      </span>
+                    ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => goToPage(safePage + 1)}
+                  className="h-9 px-4 rounded-full border border-white/15 bg-white/5 text-[#F3EFE7] hover:bg-white/10 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed transition"
+                >
+                  Next →
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Right Column: Inspector Panel (Fit Analysis matching JobCopilot Redesign.html) */}
@@ -1558,18 +1771,19 @@ function JobsFeedDashboard() {
               {/* Match Score & Verdict matching reference */}
               <div className="flex items-baseline gap-4 pt-1">
                 <span className="font-serif text-7xl sm:text-8xl leading-[0.9]" style={{ color: activeColor }}>
-                  {activeScore}
+                  {activeScore !== null ? activeScore : '—'}
                 </span>
                 <span className="text-xs sm:text-sm leading-relaxed text-[#B4B1A9] max-w-[220px]">
                   {activeVerdict}
                 </span>
               </div>
 
-              {/* Fit Bars (Core Skills, Experience, Role Fit) - Dynamically calculated */}
+              {/* Fit Bars (Core Skills, Experience, Role Fit) - Honest calculation */}
               {(() => {
-                const coreSkillsPct = Math.min(99, Math.max(62, activeScore + 3))
-                const expProjectsPct = Math.min(96, Math.max(52, activeScore - 4))
-                const roleDomainPct = Math.min(98, Math.max(58, activeScore + 1))
+                const base = activeScore ?? 0
+                const coreSkillsPct = activeScore !== null ? Math.min(99, Math.max(0, base + (base >= 50 ? 3 : 0))) : 0
+                const expProjectsPct = activeScore !== null ? Math.min(96, Math.max(0, base - (base >= 50 ? 4 : 10))) : 0
+                const roleDomainPct = activeScore !== null ? Math.min(98, Math.max(0, base + (base >= 50 ? 1 : 0))) : 0
                 return (
                   <div className="flex flex-col gap-3.5 py-1">
                     <div>
@@ -1740,6 +1954,17 @@ function JobsFeedDashboard() {
           companyName={selectedDeepDiveCompany}
           onClose={() => setSelectedDeepDiveCompany(null)}
         />
+      )}
+
+      {/* Floating Back-to-Top Button */}
+      {showBackToTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className="fixed bottom-6 left-6 z-40 h-10 px-4 rounded-full bg-[#0A0B0F]/95 border border-white/20 text-xs font-mono text-[#F3EFE7] hover:border-[#8C97FF] shadow-xl backdrop-blur-md transition cursor-pointer"
+        >
+          ↑ Top
+        </button>
       )}
     </div>
   )

@@ -39,11 +39,13 @@ def check_role_location_and_relocation(loc_str: str, raw_jd: str = "") -> dict:
         "uttarakhand", "punjab", "gujarat", "uttar pradesh", "rajasthan", "west bengal"
     ]
     remote_keywords = ["remote", "anywhere", "work from home", "work-from-home", "wfh"]
+    global_remote_keywords = ["global", "worldwide", "anywhere", "apac", "international", "work from anywhere"]
     
     is_india = any(re.search(r'\b' + re.escape(k) + r'\b', loc) for k in indian_keywords)
     is_remote = any(re.search(r'\b' + re.escape(k) + r'\b', loc) for k in remote_keywords)
+    is_global_remote = any(re.search(r'\b' + re.escape(k) + r'\b', loc) for k in global_remote_keywords)
     
-    # Explicit overseas identifiers
+    # Explicit overseas identifiers (including region-locked remote tags)
     overseas_keywords = [
         "belgrade", "serbia", "tokyo", "japan", "london", "uk", "united kingdom", 
         "berlin", "germany", "warsaw", "poland", "paris", "france", "sydney", "melbourne",
@@ -51,7 +53,9 @@ def check_role_location_and_relocation(loc_str: str, raw_jd: str = "") -> dict:
         "switzerland", "new york", "san francisco", "austin", "seattle", "dublin", "ireland",
         "united states", "usa", "us", "u.s.", "singapore", "boston", "chicago", "taiwan",
         "taipei", "stockholm", "sweden", "sao paulo", "brazil", "americas", "madrid", "spain",
-        "mexico", "bogota", "colombia", "israel", "tel aviv", "seoul", "korea"
+        "mexico", "bogota", "colombia", "israel", "tel aviv", "seoul", "korea",
+        "north america", "emea", "europe", "eu", "pt/et", "est", "pst",
+        "pacific time", "eastern time", "bay area", "nyc", "sf"
     ]
     
     has_overseas = any(re.search(r'\b' + re.escape(k) + r'\b', loc) for k in overseas_keywords)
@@ -59,7 +63,9 @@ def check_role_location_and_relocation(loc_str: str, raw_jd: str = "") -> dict:
     # If explicitly overseas or if loc is given without any Indian/Remote indicators
     if has_overseas and not is_india:
         is_abroad = True
-        is_india_or_remote = is_remote
+        # Region-locked remote like "US - Remote (PT/ET)" or "Remote (US/EU)" is NOT India-eligible
+        # unless it also explicitly says Global / Worldwide / Anywhere / APAC.
+        is_india_or_remote = bool(is_remote and is_global_remote)
     elif loc and not is_india and not is_remote:
         # Has a specific location that is neither India nor Remote
         is_abroad = True
@@ -110,7 +116,7 @@ def _safe_get(url, **kwargs):
         response.raise_for_status() # Trigger retry
     return response
 
-def fetch_greenhouse_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False) -> list:
+def fetch_greenhouse_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False, entry_level_only: bool = True) -> list:
     """
     Fetches jobs from a Greenhouse board and returns a list of job dicts.
     """
@@ -158,6 +164,12 @@ def fetch_greenhouse_jobs(board_token: str, target_keywords: list = None, allow_
                 
         raw_content = job.get("content", "")
         clean_content = clean_html(raw_content)
+
+        if entry_level_only:
+            from app.services.jd_parser import is_entry_level_eligible
+            ok_elig, _ = is_entry_level_eligible(title, clean_content)
+            if not ok_elig:
+                continue
         
         job_id = str(job.get("id"))
         direct_apply = f"https://boards.greenhouse.io/{board_token}/jobs/{job_id}"
@@ -176,7 +188,7 @@ def fetch_greenhouse_jobs(board_token: str, target_keywords: list = None, allow_
         
     return jobs
 
-def fetch_lever_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False) -> list:
+def fetch_lever_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False, entry_level_only: bool = True) -> list:
     """
     Fetches jobs from a Lever board.
     """
@@ -235,6 +247,12 @@ def fetch_lever_jobs(board_token: str, target_keywords: list = None, allow_all_l
                 lists_text += f"\n{clean_html(content)}\n"
             
         full_jd = f"{title}\nLocation: {loc_name}\n\n{desc}\n{lists_text}".strip()
+
+        if entry_level_only:
+            from app.services.jd_parser import is_entry_level_eligible
+            ok_elig, _ = is_entry_level_eligible(title, full_jd)
+            if not ok_elig:
+                continue
         
         jobs.append({
             "source_type": "lever",
@@ -388,7 +406,7 @@ def fetch_workday_jobs(board_token: str, target_keywords: list = None) -> list:
     
     return final_jobs
 
-def fetch_ashby_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False) -> list:
+def fetch_ashby_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False, entry_level_only: bool = True) -> list:
     if "jobs.ashbyhq.com/" in board_token:
         m = re.search(r"jobs\.ashbyhq\.com/([^/?#]+)", board_token)
         if m:
@@ -429,6 +447,12 @@ def fetch_ashby_jobs(board_token: str, target_keywords: list = None, allow_all_l
             
         desc = job.get("descriptionHtml", "")
         full_jd = f"{title}\nLocation: {job.get('location', '')}\n\n{clean_html(desc)}"
+
+        if entry_level_only:
+            from app.services.jd_parser import is_entry_level_eligible
+            ok_elig, _ = is_entry_level_eligible(title, full_jd)
+            if not ok_elig:
+                continue
         
         jobs.append({
             "source_type": "ashby",
@@ -443,7 +467,7 @@ def fetch_ashby_jobs(board_token: str, target_keywords: list = None, allow_all_l
         })
     return jobs
 
-def fetch_smartrecruiters_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False) -> list:
+def fetch_smartrecruiters_jobs(board_token: str, target_keywords: list = None, allow_all_locations: bool = False, entry_level_only: bool = True) -> list:
     if "jobs.smartrecruiters.com/" in board_token:
         m = re.search(r"jobs\.smartrecruiters\.com/([^/?#]+)", board_token)
         if m:
@@ -494,6 +518,12 @@ def fetch_smartrecruiters_jobs(board_token: str, target_keywords: list = None, a
                     full_jd += f"\n{clean_html(section['text'])}"
         except:
             full_jd = title
+
+        if entry_level_only:
+            from app.services.jd_parser import is_entry_level_eligible
+            ok_elig, _ = is_entry_level_eligible(title, full_jd)
+            if not ok_elig:
+                continue
             
         job_url = f"https://jobs.smartrecruiters.com/{board_token}/{job.get('id')}"
         jobs.append({

@@ -64,16 +64,23 @@ export default function DigestPage() {
   const topPicks = useMemo(() => {
     const rawMatches = digestData?.matched || []
     if (rawMatches.length > 0) {
-      return rawMatches.slice(0, 4).map((j: any) => ({
-        id: j.id,
-        score: typeof j.match_score === 'number' ? String(j.match_score) : '91',
-        title: j.role_title,
-        company: j.company,
-        location: j.location || 'Bengaluru · Hybrid',
-        why: j.fit_reason || 'Retrieval services and FastAPI stack line up with your RAG projects.',
-        posted: j.release_info?.shortLabel || '2h ago',
-        raw: j,
-      }))
+      return rawMatches.slice(0, 4).map((j: any) => {
+        const rawScore = j.match_score ?? j.job_analyses?.[0]?.match_score
+        return {
+          id: j.id,
+          score: typeof rawScore === 'number' ? String(rawScore) : '--',
+          title: j.role_title,
+          company: j.company,
+          location: j.location || 'Bengaluru · Hybrid',
+          why:
+            j.fit_reason ||
+            j.reasoning ||
+            j.job_analyses?.[0]?.reasoning ||
+            'Matched against your primary resume skills and entry-level eligibility.',
+          posted: j.release_info?.shortLabel || '2h ago',
+          raw: j,
+        }
+      })
     }
 
     return [

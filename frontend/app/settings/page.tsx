@@ -28,7 +28,20 @@ export default function SettingsPage() {
   const [selectedVoice, setSelectedVoice] = useState<'Warm' | 'Direct' | 'Formal'>('Warm')
   const [toggleAutofill, setToggleAutofill] = useState(true)
   const [toggleScoreBadge, setToggleScoreBadge] = useState(true)
-  const [toggleAutoSubmit, setToggleAutoSubmit] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteMessage, setDeleteMessage] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    try {
+      const savedBadge = localStorage.getItem('jc_ext_score_badge')
+      if (savedBadge !== null) setToggleScoreBadge(savedBadge === 'true')
+      const savedVoice = localStorage.getItem('jc_cover_voice')
+      if (savedVoice === 'Warm' || savedVoice === 'Direct' || savedVoice === 'Formal') {
+        setSelectedVoice(savedVoice)
+      }
+    } catch {}
+  }, [])
 
   // Candidate Form Data
   const [firstName, setFirstName] = useState('Alex')
@@ -78,6 +91,9 @@ export default function SettingsPage() {
       if (profile.graduation_date) {
         setNoticePeriod(`${profile.graduation_date} (Graduation / Early-Career)`)
       }
+      if (typeof profile.auto_apply_enabled === 'boolean') {
+        setToggleAutofill(profile.auto_apply_enabled)
+      }
     } else if (!isSignedIn) {
       // Generic sample data when not signed in
       setFirstName('Alex')
@@ -95,9 +111,27 @@ export default function SettingsPage() {
     }
   }, [isSignedIn, profile])
 
+  // Parse expected CTC string into integer INR (e.g. "₹12L" -> 1200000, "900000" -> 900000)
+  const parseCtcFloor = (raw: string): number => {
+    const cleaned = raw.replace(/,/g, '').trim()
+    const numMatch = cleaned.match(/(\d+(?:\.\d+)?)/)
+    if (!numMatch) return 600000
+    const val = parseFloat(numMatch[1])
+    if (cleaned.toLowerCase().includes('l') || val < 1000) {
+      return Math.round(val * 100000)
+    }
+    return Math.round(val)
+  }
+
   // Save profile mutation
   const saveMutation = useMutation({
     mutationFn: async () => {
+      setSaveError(null)
+      const nonRemoteCities = preferredLocations
+        .split(',')
+        .map((r) => r.trim())
+        .filter((r) => r && r.toLowerCase() !== 'remote')
+        .join(', ')
       const payload = {
         first_name: firstName.trim(),
         last_name: lastName.trim(),
@@ -107,10 +141,10 @@ export default function SettingsPage() {
         github_url: githubUrl.trim(),
         portfolio_url: portfolioUrl.trim(),
         target_roles: targetRoles.split(',').map((r) => r.trim()).filter(Boolean),
-        base_location: preferredLocations.split(',')[0]?.trim() || 'Noida, Delhi NCR',
+        base_location: nonRemoteCities || undefined,
         remote_ok: preferredLocations.toLowerCase().includes('remote'),
-        pay_floor_ncr_remote: 600000,
-        auto_apply_enabled: true,
+        pay_floor_ncr_remote: parseCtcFloor(expectedCtc),
+        auto_apply_enabled: toggleAutofill,
       }
 
       const res = await apiFetch('/api/profile', {
@@ -122,9 +156,30 @@ export default function SettingsPage() {
       return res.json()
     },
     onSuccess: (updated) => {
+      try {
+        localStorage.setItem('jc_ext_score_badge', String(toggleScoreBadge))
+        localStorage.setItem('jc_cover_voice', selectedVoice)
+      } catch {}
       queryClient.setQueryData(['profile'], updated)
       setSaveSuccess(true)
       setTimeout(() => setSaveSuccess(false), 3500)
+    },
+    onError: (err: any) => {
+      setSaveError(err.message || 'Could not save settings.')
+    },
+  })
+
+  // Delete Account & Data Mutation
+  const deleteAccountMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch('/api/profile/account', { method: 'DELETE' })
+      if (!res.ok) throw new Error('Failed to delete account data')
+      return res.json()
+    },
+    onSuccess: () => {
+      setConfirmDelete(false)
+      setDeleteMessage('All your account data has been permanently deleted from JobCopilot.')
+      queryClient.clear()
     },
   })
 
@@ -425,6 +480,12 @@ export default function SettingsPage() {
                 </div>
               )}
 
+              {saveError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                  {saveError}
+                </div>
+              )}
+
               {/* Save Button */}
               <button
                 type="submit"
@@ -451,22 +512,21 @@ export default function SettingsPage() {
                   </span>
                   <span className="inline-flex items-center gap-2 text-xs text-[#A7F3D0]">
                     <span className="w-2 h-2 rounded-full bg-[#5EEAA8]" />
-                    <span>Active · v2.4</span>
+                    <span>Active · v3.0</span>
                   </span>
                 </div>
 
                 <div className="font-serif text-3xl leading-snug text-[#F3EFE7]">
-                  Fills applications on <i className="italic text-[#A9A59C]">Greenhouse, Lever and Workday.</i>
+                  Fills applications on <i className="italic text-[#A9A59C]">Greenhouse, Lever, Ashby, Workday & 30+ ATS.</i>
                 </div>
 
                 <a
-                  href="https://job-copilot-gold.vercel.app/JobCopilot_Extension.zip"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href="/JobCopilot_Extension.zip"
+                  download
                   className="pill pill-c self-start flex items-center gap-2 mt-1 text-xs cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download the extension</span>
+                  <span>Download Extension v3.0</span>
                   <span aria-hidden="true">→</span>
                 </a>
               </div>
@@ -524,29 +584,67 @@ export default function SettingsPage() {
                 </button>
               </div>
 
-              {/* Toggle 3: Submit without confirmation */}
-              <div className="flex justify-between items-center gap-4 py-3 border-t border-white/[0.08]">
+              {/* Toggle 3: Submit without confirmation (locked safe) */}
+              <div className="flex justify-between items-center gap-4 py-3 border-t border-white/[0.08] opacity-75">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-sm font-medium text-[#F3EFE7]">Submit without confirmation</span>
-                  <span className="text-xs text-[#A8A59D]">Off by default. You review every application first.</span>
+                  <span className="text-xs text-[#A8A59D]">Locked off — review-first safety guarantees the extension never auto-submits.</span>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={toggleAutoSubmit}
-                  onClick={() => setToggleAutoSubmit((prev) => !prev)}
-                  className={`w-12 h-7 rounded-full p-0.5 transition cursor-pointer relative shrink-0 ${
-                    toggleAutoSubmit ? 'bg-[#2F3DFF]' : 'bg-white/20'
-                  }`}
+                  aria-checked={false}
+                  disabled
+                  className="w-12 h-7 rounded-full p-0.5 bg-white/10 relative shrink-0 cursor-not-allowed"
                 >
-                  <span
-                    className={`block w-6 h-6 rounded-full bg-white transition-transform ${
-                      toggleAutoSubmit ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
+                  <span className="block w-6 h-6 rounded-full bg-white/50 translate-x-0" />
                 </button>
               </div>
             </div>
+
+            {/* Danger Zone: Delete Account & Data */}
+            {isSignedIn && (
+              <div className="glass p-6 rounded-2xl flex flex-col gap-3 border border-rose-500/20">
+                <span className="font-mono text-xs uppercase tracking-wider text-rose-300">
+                  Danger Zone
+                </span>
+                <p className="text-xs text-[#A8A59D]">
+                  Permanently delete your JobCopilot profile, jobs, analyses, resumes, applications, and chat history.
+                </p>
+                {deleteMessage && (
+                  <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
+                    {deleteMessage}
+                  </div>
+                )}
+                {!confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="self-start h-9 px-4 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-medium hover:bg-rose-500/25 cursor-pointer transition"
+                  >
+                    Delete My Data
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => deleteAccountMutation.mutate()}
+                      disabled={deleteAccountMutation.isPending}
+                      className="h-9 px-4 rounded-full bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 cursor-pointer transition"
+                    >
+                      {deleteAccountMutation.isPending ? 'Deleting...' : 'Confirm Permanent Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="h-9 px-3 rounded-full bg-white/5 border border-white/15 text-[#C9C6BE] text-xs cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </aside>
         </div>
       </main>

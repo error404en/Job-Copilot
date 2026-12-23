@@ -66,6 +66,71 @@ class DraftRequest(BaseModel):
     resume_version_id: Optional[str] = None
     use_groq: bool = False
 
+def _apply_analysis_and_eligibility_gate(job: dict) -> None:
+    """
+    Flatten job_analyses[0] onto top-level fields and enforce the unified
+    entry-level eligibility gate & 2+ YoE cap across GET /api/jobs,
+    GET /api/jobs/digest, and GET /api/jobs/{id}.
+    """
+    from app.services.jd_parser import is_entry_level_eligible, extract_min_years_required
+
+    analyses = job.get("job_analyses") or []
+    top_a = analyses[0] if analyses else None
+    if top_a:
+        if job.get("match_score") is None and top_a.get("match_score") is not None:
+            job["match_score"] = top_a.get("match_score")
+        if not job.get("verdict") and top_a.get("verdict"):
+            job["verdict"] = top_a.get("verdict")
+        if not job.get("seniority_fit") and top_a.get("seniority_fit"):
+            job["seniority_fit"] = top_a.get("seniority_fit")
+        if not job.get("matched_skills") and top_a.get("matched_keywords"):
+            job["matched_skills"] = top_a.get("matched_keywords")
+        if not job.get("missing_skills") and top_a.get("missing_keywords"):
+            job["missing_skills"] = top_a.get("missing_keywords")
+        if not job.get("reasoning") and top_a.get("reasoning"):
+            job["reasoning"] = top_a.get("reasoning")
+        if not job.get("disqualification_reason") and top_a.get("disqualification_reason"):
+            job["disqualification_reason"] = top_a.get("disqualification_reason")
+
+    if not job.get("fit_reason") and job.get("reasoning"):
+        job["fit_reason"] = (job.get("reasoning") or "")[:200].strip()
+
+    role_t = job.get("role_title") or ""
+    raw_jd_t = job.get("raw_jd") or ""
+    sen_t = job.get("seniority_required") or ""
+    min_yoe = extract_min_years_required(raw_jd_t)
+    ok_elig, elig_reason = is_entry_level_eligible(role_t, raw_jd_t, sen_t, min_yoe)
+    job["entry_level_eligible"] = ok_elig
+    job["eligibility_reason"] = elig_reason
+    job["min_years_experience"] = min_yoe
+
+    if not ok_elig:
+        current_score = job.get("match_score")
+        clamped = min(current_score, 25) if isinstance(current_score, (int, float)) else 25
+        job["match_score"] = clamped
+        job["verdict"] = "skip"
+        job["seniority_fit"] = "underqualified"
+        job["disqualification_reason"] = "seniority_mismatch"
+        if top_a:
+            top_a["match_score"] = clamped
+            top_a["verdict"] = "skip"
+            top_a["seniority_fit"] = "underqualified"
+    elif min_yoe >= 2:
+        current_score = job.get("match_score")
+        if isinstance(current_score, (int, float)) and current_score > 58:
+            job["match_score"] = 58
+            if top_a:
+                top_a["match_score"] = 58
+        if job.get("verdict") == "apply":
+            job["verdict"] = "stretch"
+            if top_a:
+                top_a["verdict"] = "stretch"
+        if job.get("seniority_fit") in (None, "", "good_fit", "ideal"):
+            job["seniority_fit"] = "stretch"
+            if top_a:
+                top_a["seniority_fit"] = "stretch"
+
+
 @router.get("")
 def get_jobs(user_id: str = Depends(get_current_user)):
     # Fetch all jobs joined with their analyses
@@ -77,6 +142,8 @@ def get_jobs(user_id: str = Depends(get_current_user)):
     jobs = response.data or []
 
     for j in jobs:
+        _apply_analysis_and_eligibility_gate(j)
+
         raw_apply = j.get("official_apply_url") or j.get("url") or ""
         normalized_apply = normalize_requisition_url(raw_apply) or raw_apply
         if normalized_apply != raw_apply:
@@ -172,6 +239,7 @@ def get_digest(user_id: str = Depends(get_current_user)):
             if not analyses:
                 continue
             analysis = analyses[0]
+            _apply_analysis_and_eligibility_gate(job)
             
             # Surface recommended resume title cleanly
             if analysis.get("resume_versions"):
@@ -182,19 +250,11 @@ def get_digest(user_id: str = Depends(get_current_user)):
                     resume_usage_tally[r_title] = resume_usage_tally.get(r_title, 0) + 1
 
             # Verdict must be apply or stretch, and pay floor must not be explicitly violated
-            verdict = analysis.get("verdict")
+            verdict = job.get("verdict")
             pay_pass = analysis.get("pay_floor_pass")
-            score = analysis.get("match_score", 0)
+            score = job.get("match_score") or 0
             
-            # Hard exclusion: exclude senior/staff/lead roles and disqualified domains from digest
-            job_sen = (job.get("seniority_required") or "").lower()
             role_title_lower = (job.get("role_title") or "").lower()
-            is_senior = (
-                job_sen == "senior" or
-                any(re.search(r'\b' + re.escape(w) + r'\b', role_title_lower) for w in [
-                    "senior", "sr", "sr.", "staff", "principal", "lead", "architect", "manager", "director", "head of"
-                ])
-            )
 
             # Exclude tax/accounting domain from software digest
             raw_jd_lower = (job.get("raw_jd") or "").lower()
@@ -202,7 +262,7 @@ def get_digest(user_id: str = Depends(get_current_user)):
                 "tax automation", "tax provision", "intercompany accounting", "corporate tax"
             ])
 
-            if verdict in ("apply", "stretch") and pay_pass is not False and not is_senior and not is_tax_finance and score >= 50:
+            if verdict in ("apply", "stretch") and pay_pass is not False and job.get("entry_level_eligible") and not is_tax_finance and score >= 50:
                 # Add selection odds tier
                 if score >= 80 and verdict == "apply":
                     job["selection_probability"] = "High Odds"
@@ -505,7 +565,9 @@ def copilot_optimize_jobs_feed(user_id: str = Depends(get_current_user)):
         raw_jd = (job.get("raw_jd") or "").strip()
         is_protected = (jid in tracked_job_ids) or bool(job.get("is_bookmarked"))
 
-        # 1. Check if role is invalid garbage or off-target non-tech role (HR/Marketing/BCom Service Desk)
+        # 1. Check if role is invalid garbage, off-target non-tech, OR ineligible Senior/3+ YoE role
+        from app.services.jd_parser import is_entry_level_eligible
+        from app.services.match_scorer import score_match_deterministic
         copilot_eval = evaluate_lead_copilot_fit(
             company=company,
             role_title=role_title,
@@ -513,7 +575,8 @@ def copilot_optimize_jobs_feed(user_id: str = Depends(get_current_user)):
             source_text=raw_jd,
         )
         is_valid, _ = is_valid_job_posting(role_title, job.get("url") or "", company)
-        if not is_protected and (not is_valid or copilot_eval["copilot_fit"] == "off_target"):
+        ok_elig, _ = is_entry_level_eligible(role_title, raw_jd, job.get("seniority_required") or "")
+        if not is_protected and (not is_valid or not ok_elig or copilot_eval["copilot_fit"] == "off_target"):
             try:
                 supabase.table("inbox_opportunities").update({
                     "job_id": None,
@@ -569,6 +632,30 @@ def copilot_optimize_jobs_feed(user_id: str = Depends(get_current_user)):
                 logger.warning("Copilot instant score failed for job %s: %s", jid, e)
         else:
             top_a = analyses[0]
+            # Re-score existing row if its stored score contradicts current deterministic eligibility/caps
+            try:
+                p_job = parse_job_description(raw_jd or f"{role_title} at {company}", deterministic_only=True)
+                p_job.company = company or p_job.company
+                p_job.role_title = role_title or p_job.role_title
+                p_job.location = job.get("location") or p_job.location
+                p_job.apply_link = job.get("url")
+                r_summary = "\n".join(
+                    [f"[{r.get('target_type', 'general')}]: {r.get('skills_summary', '')}" for r in resumes if r.get("skills_summary")]
+                ) or "Software Engineering Candidate."
+                fresh_fit = score_match_deterministic(p_job, user_profile, r_summary)
+                stored_score = top_a.get("match_score") or 0
+                if (fresh_fit.verdict == "skip" and stored_score > 35) or (fresh_fit.seniority_fit == "stretch" and stored_score > 65):
+                    supabase.table("job_analyses").update({
+                        "match_score": fresh_fit.match_score,
+                        "verdict": fresh_fit.verdict,
+                        "seniority_fit": fresh_fit.seniority_fit,
+                        "reasoning": fresh_fit.reasoning,
+                    }).eq("id", top_a["id"]).eq("user_id", user_id).execute()
+                    top_a["match_score"] = fresh_fit.match_score
+                    top_a["verdict"] = fresh_fit.verdict
+                    scored_count += 1
+            except Exception as rescore_err:
+                logger.warning("Copilot rescore check failed for %s: %s", jid, rescore_err)
             if top_a.get("verdict") == "apply" or (top_a.get("match_score") or 0) >= 65:
                 high_fit_count += 1
 
@@ -773,6 +860,8 @@ def get_job(id: str, background_tasks: BackgroundTasks, user_id: str = Depends(g
     
     # Enrich with vital upfront factors (location mode, pay baseline, release age)
     enrich_job_vital_factors(job)
+
+    _apply_analysis_and_eligibility_gate(job)
             
     return job
 

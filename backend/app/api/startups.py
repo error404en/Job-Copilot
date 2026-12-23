@@ -1,0 +1,826 @@
+"""
+startups.py
+
+Curated directory and live ATS fetcher for recently funded YC & high-growth startups
+(verified live Ashby and Greenhouse boards). Designed to surface high-odds engineering
+roles where startup teams hire faster than traditional MNCs.
+"""
+
+import concurrent.futures
+import logging
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+
+from app.api.profile import get_or_create_user_profile
+from app.db.supabase_client import supabase
+from app.middleware.auth import get_current_user
+from app.models.job import ParsedJob
+from app.services.jd_parser import parse_job_description_deterministic, is_entry_level_eligible
+from app.services.job_fetcher import (
+    fetch_ashby_jobs,
+    fetch_greenhouse_jobs,
+    fetch_lever_jobs,
+    check_role_location_and_relocation,
+)
+from app.services.job_pipeline import ParseRequest, process_and_store_job, run_instant_deterministic_analysis
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+# All 22 boards verified live via Ashby / Greenhouse posting APIs
+FUNDED_STARTUPS_DIRECTORY: List[Dict[str, Any]] = [
+    {
+        "id": "resend",
+        "name": "Resend",
+        "ats": "ashby",
+        "token": "resend",
+        "yc_batch": "YC W23",
+        "stage": "seed_series_a",
+        "funding_label": "YC W23 · Series A ($21M)",
+        "sector": "Developer Email",
+        "locations": ["Remote", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/resend",
+        "description": "Modern developer-first email API platform backed by Y Combinator.",
+    },
+    {
+        "id": "mintlify",
+        "name": "Mintlify",
+        "ats": "ashby",
+        "token": "mintlify",
+        "yc_batch": "YC W22",
+        "stage": "seed_series_a",
+        "funding_label": "YC W22 · Series A ($21M)",
+        "sector": "AI Docs / DevTools",
+        "locations": ["San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/mintlify",
+        "description": "AI-native documentation infrastructure used by leading devtool startups.",
+    },
+    {
+        "id": "vapi",
+        "name": "Vapi",
+        "ats": "ashby",
+        "token": "vapi",
+        "yc_batch": "YC W21",
+        "stage": "seed_series_a",
+        "funding_label": "YC W21 · Series A ($20M)",
+        "sector": "Voice AI",
+        "locations": ["San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/vapi",
+        "description": "Developer platform for building and deploying low-latency voice AI agents.",
+    },
+    {
+        "id": "composio",
+        "name": "Composio",
+        "ats": "ashby",
+        "token": "composio",
+        "yc_batch": None,
+        "stage": "seed_series_a",
+        "funding_label": "Series A ($29M · India/US)",
+        "sector": "AI Agent Tooling",
+        "locations": ["Bengaluru", "San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/composio",
+        "description": "Tooling and integration platform connecting AI agents to 250+ SaaS apps.",
+    },
+    {
+        "id": "sarvam",
+        "name": "Sarvam AI",
+        "ats": "ashby",
+        "token": "sarvam",
+        "yc_batch": None,
+        "stage": "seed_series_a",
+        "funding_label": "Series A ($41M · India)",
+        "sector": "Indic Frontier AI",
+        "locations": ["Bengaluru", "India"],
+        "remote_friendly": False,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/sarvam",
+        "description": "India's flagship full-stack GenAI startup building Indic LLMs and voice systems.",
+    },
+    {
+        "id": "supabase",
+        "name": "Supabase",
+        "ats": "ashby",
+        "token": "supabase",
+        "yc_batch": "YC S20",
+        "stage": "series_b",
+        "funding_label": "YC S20 · Series C ($116M)",
+        "sector": "Postgres / Backend Cloud",
+        "locations": ["Remote (Global)", "India"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/supabase",
+        "description": "Open-source Postgres developer platform hiring globally remote engineers.",
+    },
+    {
+        "id": "posthog",
+        "name": "PostHog",
+        "ats": "ashby",
+        "token": "posthog",
+        "yc_batch": "YC W20",
+        "stage": "series_b",
+        "funding_label": "YC W20 · Series D ($107M)",
+        "sector": "Product Analytics",
+        "locations": ["Remote (Global)"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/posthog",
+        "description": "All-in-one open-source product OS with transparent salaries and remote culture.",
+    },
+    {
+        "id": "replit",
+        "name": "Replit",
+        "ats": "ashby",
+        "token": "replit",
+        "yc_batch": "YC W18",
+        "stage": "series_b",
+        "funding_label": "YC W18 · Series B ($222M)",
+        "sector": "AI Coding Platform",
+        "locations": ["San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/replit",
+        "description": "AI-powered software creation platform building autonomous coding agents.",
+    },
+    {
+        "id": "deepgram",
+        "name": "Deepgram",
+        "ats": "ashby",
+        "token": "deepgram",
+        "yc_batch": "YC W16",
+        "stage": "series_b",
+        "funding_label": "YC W16 · Series B ($85M)",
+        "sector": "Speech AI",
+        "locations": ["Remote", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/deepgram",
+        "description": "Real-time speech-to-text, text-to-speech, and audio intelligence APIs.",
+    },
+    {
+        "id": "linear",
+        "name": "Linear",
+        "ats": "ashby",
+        "token": "linear",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($52M)",
+        "sector": "DevTools / Product",
+        "locations": ["Remote (US/EU)"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/linear",
+        "description": "High-craft issue tracking and product planning platform for software teams.",
+    },
+    {
+        "id": "modal",
+        "name": "Modal",
+        "ats": "ashby",
+        "token": "modal",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($87M)",
+        "sector": "AI Cloud Infra",
+        "locations": ["New York", "Stockholm", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/modal",
+        "description": "Serverless GPU cloud infrastructure for deploying AI/ML workloads in seconds.",
+    },
+    {
+        "id": "livekit",
+        "name": "LiveKit",
+        "ats": "ashby",
+        "token": "livekit",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($67M)",
+        "sector": "Realtime Voice/Video AI",
+        "locations": ["Remote", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/livekit",
+        "description": "Open-source real-time voice and video infrastructure powering AI agents.",
+    },
+    {
+        "id": "clerk",
+        "name": "Clerk",
+        "ats": "ashby",
+        "token": "clerk",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($55M)",
+        "sector": "Auth / DevTools",
+        "locations": ["Remote", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/clerk",
+        "description": "Complete authentication and user management platform for modern web apps.",
+    },
+    {
+        "id": "pinecone",
+        "name": "Pinecone",
+        "ats": "ashby",
+        "token": "pinecone",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($138M)",
+        "sector": "Vector Database / AI",
+        "locations": ["New York", "San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/pinecone",
+        "description": "Managed vector database built for production RAG and semantic search.",
+    },
+    {
+        "id": "clay",
+        "name": "Clay",
+        "ats": "ashby",
+        "token": "claylabs",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($62M)",
+        "sector": "AI GTM / Data",
+        "locations": ["New York", "San Francisco"],
+        "remote_friendly": False,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/claylabs",
+        "description": "AI research and workflow automation engine for go-to-market teams.",
+    },
+    {
+        "id": "mercor",
+        "name": "Mercor",
+        "ats": "ashby",
+        "token": "mercor",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($132M · US/India)",
+        "sector": "AI Talent / Eval",
+        "locations": ["San Francisco", "Bengaluru", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/mercor",
+        "description": "AI-powered talent platform connecting engineers globally with top labs.",
+    },
+    {
+        "id": "elevenlabs",
+        "name": "ElevenLabs",
+        "ats": "ashby",
+        "token": "elevenlabs",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "Series C ($281M)",
+        "sector": "Voice & Audio AI",
+        "locations": ["London", "New York", "Remote (Global)"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/elevenlabs",
+        "description": "Leading generative audio and voice AI research company hiring remotely.",
+    },
+    {
+        "id": "perplexity",
+        "name": "Perplexity",
+        "ats": "ashby",
+        "token": "perplexity",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "Series D ($500M+)",
+        "sector": "AI Answer Engine",
+        "locations": ["San Francisco", "London", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/perplexity",
+        "description": "Conversational AI answer engine scaling real-time search and inference.",
+    },
+    {
+        "id": "harvey",
+        "name": "Harvey",
+        "ats": "ashby",
+        "token": "harvey",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "Series D ($300M+)",
+        "sector": "Enterprise Legal AI",
+        "locations": ["San Francisco", "New York", "London", "Bengaluru"],
+        "remote_friendly": False,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/harvey",
+        "description": "Domain-specific generative AI platform for legal and professional services.",
+    },
+    {
+        "id": "ramp",
+        "name": "Ramp",
+        "ats": "ashby",
+        "token": "ramp",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "Series D ($1.2B)",
+        "sector": "Fintech Automation",
+        "locations": ["New York", "San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/ramp",
+        "description": "Fast-growing finance automation platform built by high-velocity engineering teams.",
+    },
+    {
+        "id": "vercel",
+        "name": "Vercel",
+        "ats": "greenhouse",
+        "token": "vercel",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "Series E ($563M)",
+        "sector": "Frontend & AI Cloud",
+        "locations": ["San Francisco", "Remote (Global)"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://boards.greenhouse.io/vercel",
+        "description": "Cloud platform behind Next.js and the AI SDK with global remote roles.",
+    },
+    {
+        "id": "together",
+        "name": "Together AI",
+        "ats": "greenhouse",
+        "token": "togetherai",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($228M)",
+        "sector": "AI Inference Cloud",
+        "locations": ["San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://boards.greenhouse.io/togetherai",
+        "description": "Fast inference and fine-tuning cloud for open-source foundation models.",
+    },
+    {
+        "id": "atlys",
+        "name": "Atlys",
+        "ats": "ashby",
+        "token": "atlys",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($32M · Delhi/NCR)",
+        "sector": "Travel Tech",
+        "locations": ["Delhi", "Gurugram", "Bengaluru"],
+        "remote_friendly": False,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/atlys",
+        "description": "High-growth visa and travel automation startup with major engineering hub in Delhi/NCR.",
+    },
+    {
+        "id": "firecrawl",
+        "name": "Firecrawl",
+        "ats": "ashby",
+        "token": "firecrawl",
+        "yc_batch": "YC S22",
+        "stage": "seed_series_a",
+        "funding_label": "YC S22 · Seed/Series A",
+        "sector": "AI Web Data Infra",
+        "locations": ["Remote (Global)", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/firecrawl",
+        "description": "Open-source web data API for AI agents and LLM pipelines, hiring globally remote.",
+    },
+    {
+        "id": "greptile",
+        "name": "Greptile",
+        "ats": "ashby",
+        "token": "greptile",
+        "yc_batch": "YC W24",
+        "stage": "seed_series_a",
+        "funding_label": "YC W24 · Series A",
+        "sector": "AI Code Intelligence",
+        "locations": ["San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/greptile",
+        "description": "AI code review and codebase understanding engine backed by Y Combinator.",
+    },
+    {
+        "id": "gumloop",
+        "name": "Gumloop",
+        "ats": "ashby",
+        "token": "gumloop",
+        "yc_batch": "YC W24",
+        "stage": "seed_series_a",
+        "funding_label": "YC W24 · Series A ($17M)",
+        "sector": "AI Workflow Automation",
+        "locations": ["San Francisco", "Remote"],
+        "remote_friendly": True,
+        "india_friendly": False,
+        "careers_url": "https://jobs.ashbyhq.com/gumloop",
+        "description": "No-code AI automation platform helping teams chain LLM workflows together.",
+    },
+    {
+        "id": "infisical",
+        "name": "Infisical",
+        "ats": "ashby",
+        "token": "infisical",
+        "yc_batch": "YC W23",
+        "stage": "seed_series_a",
+        "funding_label": "YC W23 · Series A",
+        "sector": "Open-Source Security / DevTools",
+        "locations": ["Remote (Global)", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/infisical",
+        "description": "Open-source secret management and security platform hiring globally remote engineers.",
+    },
+    {
+        "id": "e2b",
+        "name": "E2B",
+        "ats": "ashby",
+        "token": "e2b",
+        "yc_batch": None,
+        "stage": "seed_series_a",
+        "funding_label": "Seed/Series A ($21M)",
+        "sector": "AI Agent Sandboxes",
+        "locations": ["Remote (Global)", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/e2b",
+        "description": "Cloud sandbox infrastructure built for running code generated by AI agents.",
+    },
+    {
+        "id": "coderabbit",
+        "name": "CodeRabbit",
+        "ats": "ashby",
+        "token": "coderabbit",
+        "yc_batch": None,
+        "stage": "seed_series_a",
+        "funding_label": "Series A ($16M · India/Remote)",
+        "sector": "AI Code Review",
+        "locations": ["Bengaluru", "Remote (Global)", "San Francisco"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/coderabbit",
+        "description": "AI-powered pull request review platform hiring in India and globally remote.",
+    },
+    {
+        "id": "n8n",
+        "name": "n8n",
+        "ats": "ashby",
+        "token": "n8n",
+        "yc_batch": None,
+        "stage": "series_b",
+        "funding_label": "Series B ($60M · Global Remote)",
+        "sector": "AI Workflow Automation",
+        "locations": ["Remote (Global)", "Berlin"],
+        "remote_friendly": True,
+        "india_friendly": True,
+        "careers_url": "https://jobs.ashbyhq.com/n8n",
+        "description": "Fair-code workflow automation and AI agent platform with global remote engineering.",
+    },
+    {
+        "id": "fampay",
+        "name": "FamPay",
+        "ats": "lever",
+        "token": "fampay",
+        "yc_batch": "YC S19",
+        "stage": "series_b",
+        "funding_label": "YC S19 · Series A/B ($42M · India)",
+        "sector": "Consumer Fintech (India)",
+        "locations": ["Bengaluru", "India"],
+        "remote_friendly": False,
+        "india_friendly": True,
+        "careers_url": "https://jobs.lever.co/fampay",
+        "description": "YC-backed Indian fintech building payments and banking products for Gen Z.",
+    },
+    {
+        "id": "cred",
+        "name": "CRED",
+        "ats": "lever",
+        "token": "cred",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "India Product Tech",
+        "sector": "Fintech (India)",
+        "locations": ["Bengaluru", "India"],
+        "remote_friendly": False,
+        "india_friendly": True,
+        "careers_url": "https://jobs.lever.co/cred",
+        "description": "High-craft Indian fintech product company hiring engineering talent in Bengaluru.",
+    },
+    {
+        "id": "zeta",
+        "name": "Zeta",
+        "ats": "lever",
+        "token": "zeta",
+        "yc_batch": None,
+        "stage": "growth",
+        "funding_label": "Banking Tech (India)",
+        "sector": "Fintech Infra (India)",
+        "locations": ["Bengaluru", "Hyderabad", "India"],
+        "remote_friendly": False,
+        "india_friendly": True,
+        "careers_url": "https://jobs.lever.co/zeta",
+        "description": "Next-gen banking tech infrastructure platform with major Indian engineering teams.",
+    },
+]
+
+_STARTUP_BY_ID = {s["id"]: s for s in FUNDED_STARTUPS_DIRECTORY}
+_STARTUP_BY_NAME_LOWER = {s["name"].lower(): s for s in FUNDED_STARTUPS_DIRECTORY}
+
+
+class StartupSyncRequest(BaseModel):
+    startup_ids: Optional[List[str]] = None
+    yc_only: bool = False
+    stage: Optional[str] = None
+    max_per_startup: int = 3
+    eligible_only: bool = True
+    india_or_remote_only: bool = True
+
+
+def _derive_keywords(profile: dict) -> List[str]:
+    base = ["software", "engineer", "backend", "fullstack", "full stack", "ai", "ml", "developer", "intern", "data"]
+    for role in (profile.get("target_roles") or []):
+        r_low = str(role).lower().strip()
+        if r_low and r_low not in base:
+            base.append(r_low)
+    return base
+
+
+def _fetch_for_startup(startup: Dict[str, Any], keywords: List[str]) -> List[Dict[str, Any]]:
+    ats = startup["ats"]
+    token = startup["token"]
+    try:
+        if ats == "ashby":
+            return fetch_ashby_jobs(token, keywords) or []
+        if ats == "greenhouse":
+            return fetch_greenhouse_jobs(token, keywords) or []
+        if ats == "lever":
+            return fetch_lever_jobs(token, keywords) or []
+    except Exception as e:
+        logger.warning("[Startups] Fetch failed for %s (%s): %s", startup["name"], ats, e)
+    return []
+
+
+def _enrich_startup_job(job: dict) -> dict:
+    from app.api.jobs import _apply_analysis_and_eligibility_gate
+
+    _apply_analysis_and_eligibility_gate(job)
+    loc_info = check_role_location_and_relocation(job.get("location") or "", job.get("raw_jd") or "")
+    job["location_eligible"] = loc_info["is_eligible_for_indian_fresher"]
+
+    comp_low = (job.get("company") or "").strip().lower()
+    meta = _STARTUP_BY_NAME_LOWER.get(comp_low)
+    if not meta:
+        for k, v in _STARTUP_BY_NAME_LOWER.items():
+            if k in comp_low or comp_low in k:
+                meta = v
+                break
+
+    analyses = job.get("job_analyses") or []
+    analysis = analyses[0] if analyses else {}
+    return {
+        **job,
+        "match_score": job.get("match_score") if job.get("match_score") is not None else analysis.get("match_score"),
+        "verdict": job.get("verdict") or analysis.get("verdict"),
+        "matched_skills": job.get("matched_skills") or analysis.get("matched_keywords") or [],
+        "missing_skills": job.get("missing_skills") or analysis.get("missing_keywords") or [],
+        "fit_reason": job.get("fit_reason") or (job.get("reasoning") or "")[:220].strip(),
+        "startup_meta": {
+            "id": meta["id"],
+            "yc_batch": meta["yc_batch"],
+            "stage": meta["stage"],
+            "funding_label": meta["funding_label"],
+            "sector": meta["sector"],
+            "remote_friendly": meta["remote_friendly"],
+            "india_friendly": meta["india_friendly"],
+            "careers_url": meta["careers_url"],
+        } if meta else None,
+    }
+
+
+@router.get("/directory")
+def get_startups_directory(
+    yc_only: Optional[bool] = Query(None),
+    stage: Optional[str] = Query(None),
+    sector: Optional[str] = Query(None),
+    remote_only: Optional[bool] = Query(None),
+    india_only: Optional[bool] = Query(None),
+    eligible_only: Optional[bool] = Query(None),
+    user_id: str = Depends(get_current_user),
+):
+    results = list(FUNDED_STARTUPS_DIRECTORY)
+    if eligible_only is True:
+        results = [s for s in results if s.get("india_friendly")]
+    if yc_only is True:
+        results = [s for s in results if s.get("yc_batch")]
+    if stage and stage.lower() != "all":
+        results = [s for s in results if s.get("stage") == stage.lower()]
+    if sector and sector.lower() != "all":
+        sec_low = sector.lower()
+        results = [s for s in results if sec_low in (s.get("sector") or "").lower()]
+    if remote_only is True:
+        results = [s for s in results if s.get("remote_friendly")]
+    if india_only is True:
+        results = [s for s in results if s.get("india_friendly")]
+
+    return {"startups": results, "total": len(results)}
+
+
+@router.post("/sync")
+def sync_funded_startup_jobs(
+    req: StartupSyncRequest,
+    user_id: str = Depends(get_current_user),
+):
+    profile = get_or_create_user_profile(user_id)
+    keywords = _derive_keywords(profile)
+    cap = max(1, min(req.max_per_startup, 8))
+
+    if req.startup_ids:
+        selected = [_STARTUP_BY_ID[sid] for sid in req.startup_ids if sid in _STARTUP_BY_ID]
+    else:
+        pool = list(FUNDED_STARTUPS_DIRECTORY)
+        if req.india_or_remote_only:
+            pool = [s for s in pool if s.get("india_friendly")]
+        if req.yc_only:
+            pool = [s for s in pool if s.get("yc_batch")]
+        if req.stage and req.stage.lower() != "all":
+            pool = [s for s in pool if s.get("stage") == req.stage.lower()]
+        # Prioritize Seed/Series A + YC + India-friendly startups first (max 14 per click)
+        pool.sort(key=lambda s: (
+            0 if s.get("stage") == "seed_series_a" else (1 if s.get("stage") == "series_b" else 2),
+            0 if s.get("yc_batch") else 1,
+            0 if s.get("india_friendly") else 1,
+        ))
+        selected = pool[:14]
+
+    if not selected:
+        return {
+            "status": "ok",
+            "startups_scanned": 0,
+            "synced_count": 0,
+            "skipped_duplicates": 0,
+            "filtered_out_ineligible": 0,
+        }
+
+    # Pre-fetch existing URLs & user resumes once
+    existing_urls = set()
+    try:
+        ex_res = supabase.table("jobs").select("url").eq("user_id", user_id).execute()
+        existing_urls = {r["url"] for r in (ex_res.data or []) if r.get("url")}
+    except Exception:
+        pass
+
+    resumes = []
+    try:
+        r_res = supabase.table("resume_versions").select("*").eq("user_id", user_id).execute()
+        resumes = r_res.data or []
+    except Exception:
+        pass
+
+    fetched_batches: Dict[str, List[Dict[str, Any]]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        future_map = {executor.submit(_fetch_for_startup, s, keywords): s for s in selected}
+        for fut in concurrent.futures.as_completed(future_map):
+            s = future_map[fut]
+            try:
+                fetched_batches[s["id"]] = fut.result() or []
+            except Exception as e:
+                logger.warning("[Startups] Worker failed for %s: %s", s["name"], e)
+                fetched_batches[s["id"]] = []
+
+    synced_count = 0
+    skipped_duplicates = 0
+    filtered_out_ineligible = 0
+
+    for s in selected:
+        postings = fetched_batches.get(s["id"], [])
+        taken = 0
+        for jd in postings:
+            if taken >= cap:
+                break
+            j_url = jd.get("url")
+            if j_url and j_url in existing_urls:
+                skipped_duplicates += 1
+                continue
+            raw_jd_text = jd.get("raw_jd") or f"{jd.get('role_title', 'Engineer')} at {s['name']}. {s['description']}"
+            role_title_text = jd.get("role_title") or "Software Engineer"
+            loc_text = jd.get("location") or ""
+            parsed_obj = parse_job_description_deterministic(raw_jd_text)
+            parsed_obj.company = s["name"]
+            parsed_obj.role_title = role_title_text
+            if loc_text:
+                parsed_obj.location = loc_text
+            ok_elig, _ = is_entry_level_eligible(
+                role_title_text,
+                raw_jd_text,
+                parsed_obj.seniority_required or "",
+                parsed_obj.min_years_experience,
+            )
+            if not ok_elig:
+                filtered_out_ineligible += 1
+                continue
+            if req.india_or_remote_only:
+                loc_info = check_role_location_and_relocation(loc_text, raw_jd_text)
+                if not loc_info["is_eligible_for_indian_fresher"]:
+                    filtered_out_ineligible += 1
+                    continue
+            try:
+                p_req = ParseRequest(
+                    raw_jd=raw_jd_text,
+                    source="funded_startup",
+                    source_type=s["ats"],
+                    source_confidence=1.0,
+                    url=j_url,
+                    official_apply_url=jd.get("official_apply_url") or j_url,
+                    external_job_id=jd.get("external_job_id"),
+                    company_name=s["name"],
+                    role_title=role_title_text,
+                    use_groq=False,
+                )
+                out = process_and_store_job(p_req, user_id=user_id, background_tasks=None, skip_analysis=True)
+                if j_url:
+                    existing_urls.add(j_url)
+                if out.get("is_duplicate"):
+                    skipped_duplicates += 1
+                    continue
+                if out.get("is_rejected"):
+                    filtered_out_ineligible += 1
+                    continue
+                job_id = out.get("job_id")
+                if job_id:
+                    analysis_row = None
+                    try:
+                        analysis_row = run_instant_deterministic_analysis(job_id, user_id, parsed_obj, p_req.raw_jd, profile, resumes)
+                    except Exception as score_err:
+                        logger.warning("[Startups] Instant score failed for %s: %s", job_id, score_err)
+
+                    if req.eligible_only and analysis_row and analysis_row.get("verdict") == "skip":
+                        # Remove freshly ingested low-odds/skip row so only actionable eligible startup jobs appear
+                        try:
+                            supabase.table("jobs").delete().eq("id", job_id).eq("user_id", user_id).execute()
+                        except Exception:
+                            pass
+                        filtered_out_ineligible += 1
+                        continue
+
+                    synced_count += 1
+                    taken += 1
+            except Exception as store_err:
+                logger.warning("[Startups] Store failed for %s role: %s", s["name"], store_err)
+
+    return {
+        "status": "ok",
+        "startups_scanned": len(selected),
+        "synced_count": synced_count,
+        "skipped_duplicates": skipped_duplicates,
+        "filtered_out_ineligible": filtered_out_ineligible,
+    }
+
+
+@router.get("/jobs")
+def get_funded_startup_jobs(
+    eligible_only: bool = Query(True),
+    user_id: str = Depends(get_current_user),
+):
+    res = (
+        supabase.table("jobs")
+        .select("*, job_analyses(*)")
+        .eq("user_id", user_id)
+        .order("fetched_at", desc=True)
+        .execute()
+    )
+    all_jobs = res.data or []
+    startup_names = set(_STARTUP_BY_NAME_LOWER.keys())
+
+    raw_matched = [
+        _enrich_startup_job(j)
+        for j in all_jobs
+        if j.get("source") == "funded_startup"
+        or (j.get("company") or "").strip().lower() in startup_names
+    ]
+
+    hidden_ineligible_count = 0
+    if eligible_only:
+        matched = []
+        for j in raw_matched:
+            if (
+                j.get("entry_level_eligible") is True
+                and j.get("location_eligible") is True
+                and j.get("verdict") != "skip"
+            ):
+                matched.append(j)
+            else:
+                hidden_ineligible_count += 1
+    else:
+        matched = raw_matched
+
+    matched.sort(key=lambda j: (j.get("match_score") if isinstance(j.get("match_score"), (int, float)) else -1), reverse=True)
+    return {
+        "jobs": matched,
+        "total": len(matched),
+        "hidden_ineligible_count": hidden_ineligible_count,
+    }

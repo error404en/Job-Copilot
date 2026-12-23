@@ -15,35 +15,35 @@ def score_match_deterministic(parsed_job: ParsedJob, user_profile: dict, resume_
     role_title_lower = (parsed_job.role_title or "").lower()
 
     # -------------------------------------------------------------------------
-    # HARD GATE 1: Seniority & Years of Experience Filter
+    # HARD GATE 1: Seniority & Years of Experience Filter (Unified Source of Truth)
     # -------------------------------------------------------------------------
+    from app.services.jd_parser import is_entry_level_eligible, extract_min_years_required
     sen = (parsed_job.seniority_required or "0-2yr").lower()
-    min_yoe = parsed_job.min_years_experience or 0
+    raw_jd_text = parsed_job.raw_jd or parsed_job.description or ""
+    min_yoe = parsed_job.min_years_experience if (parsed_job.min_years_experience or 0) > 0 else extract_min_years_required(raw_jd_text)
 
-    is_senior_role = (
-        sen == "senior" or
-        min_yoe >= 3 or
-        any(re.search(r'\b' + re.escape(w) + r'\b', role_title_lower) for w in [
-            "senior", "sr", "sr.", "staff", "principal", "lead", "architect",
-            "manager", "director", "head of", "vp", "chief", "l6", "l7"
-        ])
+    eligible_sen, elig_reason = is_entry_level_eligible(
+        role_title=parsed_job.role_title or "",
+        raw_jd=raw_jd_text,
+        seniority_required=sen,
+        min_years_experience=min_yoe,
     )
 
-    if is_senior_role:
-        yoe_str = f"{min_yoe}+ years" if min_yoe >= 3 else "5+ years"
+    if not eligible_sen:
+        yoe_str = f"{min_yoe}+ years" if min_yoe >= 3 else elig_reason
         return FitReport(
             match_score=25,
             matched_keywords=[],
-            missing_keywords=parsed_job.required_skills[:4] if parsed_job.required_skills else ["Senior Engineering Leadership"],
+            missing_keywords=parsed_job.required_skills[:4] if parsed_job.required_skills else ["Senior Engineering Experience"],
             pay_floor_pass=True,
             relocation_required=False,
             seniority_fit="underqualified",
-            goal_alignment_note=f"Position requires senior leadership beyond entry-level target.",
+            goal_alignment_note="Position requires experience beyond entry-level / 0 YoE target.",
             verdict="skip",
             disqualification_reason="seniority_mismatch",
             reasoning=(
-                f"Seniority Mismatch: Position requires Senior/Staff/Lead level experience ({yoe_str}) "
-                f"which exceeds an entry-level candidate profile. Prioritizing fresher, associate, and junior engineering openings."
+                f"Seniority Mismatch: Position requires experienced/senior background ({yoe_str}) "
+                f"which exceeds an entry-level (0 YoE) candidate profile. Prioritizing fresher, intern, associate, and 0–2 yr openings."
             ),
             culture_assessment=f"Established engineering organization at {parsed_job.company}."
         )
@@ -317,15 +317,20 @@ def score_match_deterministic(parsed_job: ParsedJob, user_profile: dict, resume_
 
     relocation_required = not (is_remote or is_ncr)
 
-    # Final verdict calculation
-    if score >= 75:
-        verdict = "apply"
-    elif score >= 50:
-        verdict = "stretch"
+    # Final verdict calculation (cap 2+ YoE roles at 'stretch' / <= 58 for a 0 YoE candidate)
+    is_two_year_stretch = (sen == "2-5yr" or min_yoe == 2)
+    if is_two_year_stretch:
+        seniority_fit = "stretch"
+        final_score = max(20, min(score, 58))
+        verdict = "stretch" if final_score >= 45 else "skip"
     else:
-        verdict = "skip"
-
-    final_score = max(20, min(score, 95))
+        if score >= 75:
+            verdict = "apply"
+        elif score >= 50:
+            verdict = "stretch"
+        else:
+            verdict = "skip"
+        final_score = max(20, min(score, 95))
 
     # Formulate compensation reasoning acknowledging ₹600k as lower threshold baseline
     if parsed_job.pay_min and parsed_job.pay_min >= pay_floor:
