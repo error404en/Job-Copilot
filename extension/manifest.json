@@ -20,6 +20,12 @@
     "*://*.successfactors.com/*",
     "*://*.successfactors.eu/*",
     "*://*.wellfound.com/*",
+    "*://*.himalayas.app/*",
+    "*://*.hiring.cafe/*",
+    "*://*.remote.co/*",
+    "*://*.indeed.com/*",
+    "*://*.glassdoor.com/*",
+    "*://*.glassdoor.co.in/*",
     "*://*.ycombinator.com/*",
     "*://*.pinpointhq.com/*",
     "*://*.freshteam.com/*",
@@ -104,7 +110,12 @@
         "*://*.linkedin.com/*",
         "*://*.indeed.com/*",
         "*://*.glassdoor.com/*",
-        "*://*.naukri.com/*"
+        "*://*.glassdoor.co.in/*",
+        "*://*.naukri.com/*",
+        "*://*.himalayas.app/*",
+        "*://*.hiring.cafe/*",
+        "*://*.wellfound.com/*",
+        "*://*.remote.co/*"
       ],
       "js": ["content-scripts/capture.js"],
       "run_at": "document_idle"

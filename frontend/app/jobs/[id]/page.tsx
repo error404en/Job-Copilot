@@ -427,36 +427,42 @@ export default function JobDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-6 max-w-6xl mx-auto py-6 animate-pulse font-sans">
-        <div className="h-6 w-36 bg-zinc-800 rounded-lg"></div>
-        <div className="bg-zinc-900/40 p-8 rounded-2xl border border-zinc-800/60 flex flex-col md:flex-row justify-between items-start gap-6">
-          <div className="space-y-4 flex-1">
-            <div className="h-8 bg-zinc-800 rounded-lg w-2/3"></div>
-            <div className="h-5 bg-zinc-800/60 rounded w-1/3"></div>
-            <div className="h-10 bg-zinc-800/40 rounded-xl w-full"></div>
+      <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans">
+        <main className="max-w-[1360px] mx-auto px-4 sm:px-8 py-10 flex flex-col gap-6 animate-pulse">
+          <div className="h-5 w-40 bg-white/[0.06] rounded-full" />
+          <div className="glass p-8 rounded-2xl border border-white/10 flex flex-col md:flex-row justify-between items-start gap-6">
+            <div className="space-y-4 flex-1 w-full">
+              <div className="h-9 bg-white/[0.07] rounded-xl w-2/3" />
+              <div className="h-5 bg-white/[0.05] rounded-full w-1/3" />
+              <div className="h-10 bg-white/[0.04] rounded-full w-full" />
+            </div>
+            <div className="w-24 h-24 bg-white/[0.06] rounded-full shrink-0" />
           </div>
-          <div className="w-36 h-36 bg-zinc-800/60 rounded-2xl shrink-0"></div>
-        </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {[...Array(6)].map((_, i) => (
+              <div key={i} className="glass p-4 rounded-2xl border border-white/10 h-20" />
+            ))}
+          </div>
+        </main>
       </div>
     )
   }
 
   if (!job) {
     return (
-      <div className="flex flex-col items-center justify-center py-28 text-center max-w-md mx-auto font-sans">
-        <div className="w-16 h-16 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-3xl mb-4">
-          🔍
+      <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans flex items-center justify-center px-4">
+        <div className="glass p-10 rounded-2xl border border-white/10 flex flex-col items-center text-center max-w-md gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-2xl">
+            🔍
+          </div>
+          <h2 className="font-serif text-3xl text-[#F3EFE7]">Job requisition not found.</h2>
+          <p className="text-xs text-[#A8A59D] leading-relaxed">
+            This job may have been removed or the requisition link has expired.
+          </p>
+          <Link href="/" className="pill pill-c h-10 px-6 inline-flex items-center text-xs font-semibold">
+            Return to Live Feed
+          </Link>
         </div>
-        <h2 className="text-xl font-bold text-white mb-2">Job Requisition Not Found</h2>
-        <p className="text-sm text-zinc-500 mb-6 leading-relaxed">
-          This job may have been removed or the requisition link has expired.
-        </p>
-        <Link 
-          href="/" 
-          className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-md"
-        >
-          Return to Dashboard
-        </Link>
       </div>
     )
   }
@@ -471,35 +477,43 @@ export default function JobDetailPage() {
 
     if (isTimeout) {
       return (
-        <div className="flex flex-col items-center justify-center py-28 text-center max-w-lg mx-auto font-sans">
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-3xl mb-4 text-amber-400">
-            ⏳
+        <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans flex items-center justify-center px-4">
+          <div className="glass p-10 rounded-2xl border border-white/10 flex flex-col items-center text-center max-w-lg gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-2xl text-amber-300">
+              ⏳
+            </div>
+            <h2 className="font-serif text-3xl text-[#F3EFE7]">Analysis queued or timed out.</h2>
+            <p className="text-xs text-[#A8A59D] leading-relaxed">
+              The background evaluation worker timed out while parsing this requisition. Click below to run deterministic scoring immediately.
+            </p>
+            <button
+              onClick={() => reanalyzeMutation.mutate()}
+              disabled={reanalyzeMutation.isPending}
+              className="pill pill-c h-10 px-6 text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${reanalyzeMutation.isPending ? 'animate-spin' : ''}`} />
+              <span>{reanalyzeMutation.isPending ? 'Analyzing...' : 'Re-analyze Requisition'}</span>
+            </button>
           </div>
-          <h2 className="text-xl font-bold text-white mb-2">Analysis Queued or Timed Out</h2>
-          <p className="text-sm text-zinc-400 mb-6 leading-relaxed">
-            The background AI evaluation worker timed out while parsing this requisition. Click below to immediately run deterministic analysis.
-          </p>
-          <button
-            onClick={() => reanalyzeMutation.mutate()}
-            disabled={reanalyzeMutation.isPending}
-            className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-bold transition-all shadow-md disabled:opacity-50 flex items-center gap-2"
-          >
-            <RotateCcw className={`w-4 h-4 ${reanalyzeMutation.isPending ? 'animate-spin' : ''}`} />
-            {reanalyzeMutation.isPending ? 'Analyzing Requisition...' : 'Re-analyze Requisition'}
-          </button>
         </div>
       )
     }
 
     return (
-      <div className="flex flex-col items-center justify-center py-32 text-center space-y-5 font-sans">
-        <div className="relative">
-          <div className="w-16 h-16 border-4 border-indigo-500/20 border-t-indigo-500 rounded-full animate-spin"></div>
-          <div className="absolute inset-0 flex items-center justify-center text-xl">🤖</div>
-        </div>
-        <div>
-          <h2 className="text-2xl font-bold text-white tracking-tight">Synthesizing Job Evaluation...</h2>
-          <p className="text-xs text-zinc-500 mt-1">Comparing technical requirements, seniority thresholds, and company intelligence.</p>
+      <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans flex items-center justify-center px-4">
+        <div className="glass p-12 rounded-2xl border border-white/10 flex flex-col items-center text-center gap-5 max-w-md">
+          <div className="relative">
+            <div className="w-16 h-16 border-[3px] border-[#2F3DFF]/20 border-t-[#8C97FF] rounded-full animate-spin" />
+            <div className="absolute inset-0 flex items-center justify-center text-xl">
+              <Sparkles className="w-5 h-5 text-[#8C97FF]" />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-serif text-3xl text-[#F3EFE7]">Synthesizing fit evaluation...</h2>
+            <p className="text-xs text-[#A8A59D]">
+              Comparing technical requirements, experience eligibility, and company intelligence.
+            </p>
+          </div>
         </div>
       </div>
     )
@@ -507,840 +521,837 @@ export default function JobDetailPage() {
 
   const verdictStyles: Record<string, { bg: string; text: string; border: string; label: string }> = {
     apply: {
-      bg: 'bg-emerald-500/10',
-      text: 'text-emerald-400',
-      border: 'border-emerald-500/30',
+      bg: 'bg-emerald-500/15',
+      text: 'text-[#5EEAA8]',
+      border: 'border-emerald-500/35',
       label: 'Optimal Apply Match'
     },
     stretch: {
-      bg: 'bg-amber-500/10',
-      text: 'text-amber-400',
-      border: 'border-amber-500/30',
+      bg: 'bg-amber-500/15',
+      text: 'text-amber-300',
+      border: 'border-amber-500/35',
       label: 'Growth Stretch Role'
     },
     skip: {
-      bg: 'bg-rose-500/10',
-      text: 'text-rose-400',
-      border: 'border-rose-500/30',
+      bg: 'bg-rose-500/15',
+      text: 'text-rose-300',
+      border: 'border-rose-500/35',
       label: 'Seniority / Pay Skip'
     }
   }
 
   const vStyle = verdictStyles[analysis.verdict] || {
-    bg: 'bg-zinc-800',
-    text: 'text-zinc-300',
-    border: 'border-zinc-700',
+    bg: 'bg-white/[0.06]',
+    text: 'text-[#C9C6BE]',
+    border: 'border-white/15',
     label: analysis.verdict?.toUpperCase() || 'EVALUATED'
   }
 
-  const scoreColor = analysis.match_score >= 80 
-    ? 'text-emerald-400 from-emerald-400 to-teal-500' 
-    : analysis.match_score >= 55 
-    ? 'text-amber-400 from-amber-400 to-orange-500' 
-    : 'text-rose-400 from-rose-400 to-red-500'
+  const displayScore = typeof job.match_score === 'number' ? job.match_score : (typeof analysis.match_score === 'number' ? analysis.match_score : 0)
+  const scoreRingColor = displayScore >= 80 ? '#5EEAA8' : displayScore >= 55 ? '#8C97FF' : '#F59E0B'
+  const scoreTextClass = displayScore >= 80 ? 'text-[#5EEAA8]' : displayScore >= 55 ? 'text-[#8C97FF]' : 'text-amber-300'
 
   const applyUrl = job.official_apply_url || job.url
   const applySource = getApplySourceLabel(applyUrl, job.source_type || job.source)
 
   return (
-    <div className="space-y-6 pb-16 max-w-6xl mx-auto font-sans antialiased">
-      {/* Top Navigation & Actions Bar */}
-      <div className="flex items-center justify-between text-xs text-[#918f9f] pb-1">
-        <Link
-          href="/"
-          className="flex items-center gap-1.5 text-[#918f9f] hover:text-[#e2e2e8] transition-colors group text-xs font-semibold"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
-          <span>Back to Live Feed</span>
-        </Link>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => reanalyzeMutation.mutate()}
-            disabled={reanalyzeMutation.isPending}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1a1c20] border border-[#464553]/35 hover:border-[#464553]/60 text-[#918f9f] hover:text-[#e2e2e8] transition-colors cursor-pointer text-xs font-semibold"
-            title="Re-run AI scoring"
+    <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans antialiased">
+      <main className="max-w-[1360px] mx-auto px-4 sm:px-8 py-8 pb-20 flex flex-col gap-6">
+        {/* Top Navigation & Actions Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-mono text-[#A8A59D] hover:text-[#F3EFE7] transition-colors group"
           >
-            <RotateCcw className={`w-3.5 h-3.5 ${reanalyzeMutation.isPending ? 'animate-spin' : ''}`} />
-            <span>Re-score</span>
-          </button>
-          <button
-            onClick={() => {
-              if (confirm('Are you sure you want to delete this job from your pipeline?')) {
-                deleteJobMutation.mutate()
-              }
-            }}
-            disabled={deleteJobMutation.isPending}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1a1c20] border border-[#464553]/35 hover:border-rose-500/40 text-[#918f9f] hover:text-rose-400 transition-colors cursor-pointer text-xs font-semibold"
-            title="Delete requisition"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Delete</span>
-          </button>
+            <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+            <span>Back to Live Feed</span>
+          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => reanalyzeMutation.mutate()}
+              disabled={reanalyzeMutation.isPending}
+              className="h-9 px-3.5 rounded-full bg-white/[0.04] border border-white/10 hover:border-white/25 hover:bg-white/[0.08] text-[#C9C6BE] hover:text-[#F3EFE7] transition inline-flex items-center gap-1.5 cursor-pointer text-xs font-medium"
+              title="Re-run AI scoring"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${reanalyzeMutation.isPending ? 'animate-spin' : ''}`} />
+              <span>Re-score</span>
+            </button>
+            <button
+              onClick={() => {
+                if (confirm('Are you sure you want to delete this job from your pipeline?')) {
+                  deleteJobMutation.mutate()
+                }
+              }}
+              disabled={deleteJobMutation.isPending}
+              className="h-9 px-3.5 rounded-full bg-white/[0.04] border border-white/10 hover:border-rose-500/40 hover:bg-rose-500/10 text-[#C9C6BE] hover:text-rose-300 transition inline-flex items-center gap-1.5 cursor-pointer text-xs font-medium"
+              title="Delete requisition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* 1. DECLUTTERED HERO COMMAND CENTER */}
-      {(() => {
-        const workMode = getJobWorkMode(job)
-        const comp = getJobCompensation(job)
-        const release = getJobReleaseInfo(job)
-        const isIntern = isJobInternship(job)
-        const text = (job.raw_jd || '') + ' ' + (job.role_title || '')
-        const m = text.match(/\b(?:cgpa|gpa|pointer)\s*(?:of|>=|:|is|cutoff|minimum)?\s*([6-9](?:\.\d{1,2})?)\b/i) || text.match(/\b([6-9](?:\.\d{1,2})?)\s*(?:\+|and above)?\s*(?:cgpa|gpa|pointer)\b/i)
-        const cgpaCutoff = job.min_cgpa || (m ? parseFloat(m[1]) : null)
+        {/* 1. EDITORIAL HERO COMMAND CENTER */}
+        {(() => {
+          const workMode = getJobWorkMode(job)
+          const comp = getJobCompensation(job)
+          const release = getJobReleaseInfo(job)
+          const isIntern = isJobInternship(job)
+          const text = (job.raw_jd || '') + ' ' + (job.role_title || '')
+          const m = text.match(/\b(?:cgpa|gpa|pointer)\s*(?:of|>=|:|is|cutoff|minimum)?\s*([6-9](?:\.\d{1,2})?)\b/i) || text.match(/\b([6-9](?:\.\d{1,2})?)\s*(?:\+|and above)?\s*(?:cgpa|gpa|pointer)\b/i)
+          const cgpaCutoff = job.min_cgpa || (m ? parseFloat(m[1]) : null)
 
-        return (
-          <div className="space-y-4">
-            <div className="bg-[#141519] rounded-2xl border border-[#27272a] shadow-lg overflow-hidden relative">
-              <div className="p-5 sm:p-6 space-y-4 relative z-10">
-                {/* Identity Header */}
-                <div className="flex flex-col lg:flex-row items-start justify-between gap-4">
-                  <div className="flex items-start gap-4 flex-1 min-w-0">
-                    {/* Company Monogram Tile */}
-                    <div className={`w-12 sm:w-14 h-12 sm:h-14 rounded-2xl bg-gradient-to-br ${getCompanyMonogramGradient(job.company)} border flex items-center justify-center shrink-0 font-bold font-mono text-base sm:text-lg shadow-inner relative`}>
-                      {getCompanyMonogram(job.company)}
-                      <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#141519] ${job.source === 'inbox' ? 'bg-amber-400' : 'bg-emerald-400'}`} />
-                    </div>
-
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white font-heading truncate max-w-2xl">
-                          {cleanTitle(job.role_title)}
-                        </h1>
-                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-bold border shrink-0 ${
-                          analysis.match_score >= 80 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
-                        }`}>
-                          {analysis.match_score}% Match
-                        </span>
-                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${vStyle.bg} ${vStyle.text} ${vStyle.border}`}>
-                          {analysis.verdict}
-                        </span>
+          return (
+            <div className="flex flex-col gap-4">
+              <section className="glass rounded-2xl border border-white/10 overflow-hidden relative">
+                <div className="p-6 sm:p-8 flex flex-col gap-5 relative z-10">
+                  <div className="flex flex-col lg:flex-row items-start justify-between gap-6">
+                    <div className="flex items-start gap-5 flex-1 min-w-0">
+                      {/* Conic-gradient Match Score Dial */}
+                      <div
+                        className="shrink-0 w-20 h-20 rounded-full p-[3.5px] flex items-center justify-center shadow-lg"
+                        style={{ background: `conic-gradient(${scoreRingColor} ${Math.max(6, displayScore)}%, rgba(255,255,255,0.12) 0)` }}
+                      >
+                        <div className="w-full h-full rounded-full bg-[#0A0B0F] flex flex-col items-center justify-center">
+                          <span className="font-serif text-3xl leading-none text-[#F3EFE7]">{displayScore}</span>
+                          <span className="font-mono text-[9px] uppercase tracking-widest text-[#A8A59D] mt-0.5">Fit</span>
+                        </div>
                       </div>
 
-                      {/* Company Subtitle & Quick Controls */}
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                        <button
-                          type="button"
-                          onClick={() => setDeepDiveOpen(true)}
-                          className="font-bold text-zinc-200 hover:text-indigo-400 flex items-center gap-1 transition-colors cursor-pointer"
-                        >
-                          <Building2 className="w-3.5 h-3.5 text-indigo-400" />
-                          <span>{job.company}</span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-300 font-mono">Deep Dive ↗</span>
-                        </button>
+                      <div className="flex-1 min-w-0 flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-[#8C97FF]">
+                            / Full Analysis Studio
+                          </span>
+                          <span className={`font-mono text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-full border font-semibold ${vStyle.bg} ${vStyle.text} ${vStyle.border}`}>
+                            {analysis.verdict}
+                          </span>
+                          <span className="font-mono text-[10px] px-2.5 py-0.5 rounded-full bg-white/[0.04] border border-white/10 text-[#C9C6BE]">
+                            {applySource.label}
+                          </span>
+                        </div>
 
-                        {job.cooldown_policy && (
+                        <h1 className="font-serif text-3xl sm:text-4xl lg:text-[42px] leading-[1.08] text-[#F3EFE7]">
+                          {cleanTitle(job.role_title)}
+                        </h1>
+
+                        {/* Company Subtitle & Quick Controls */}
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#C9C6BE] pt-0.5">
                           <button
                             type="button"
                             onClick={() => setDeepDiveOpen(true)}
-                            className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-semibold flex items-center gap-1 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                            title={job.cooldown_policy.description}
+                            className="inline-flex items-center gap-1.5 font-medium text-[#F3EFE7] hover:text-[#8C97FF] transition cursor-pointer"
                           >
-                            <Clock className="w-2.5 h-2.5 text-amber-400" /> {job.cooldown_policy.cooldown_days}d Cooldown
+                            <span className={`w-5 h-5 rounded-md bg-gradient-to-br ${getCompanyMonogramGradient(job.company)} border inline-flex items-center justify-center text-[9px] font-mono font-bold`}>
+                              {getCompanyMonogram(job.company)}
+                            </span>
+                            <span>{job.company}</span>
+                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-[#2F3DFF]/15 border border-[#2F3DFF]/30 text-[#C9CCFF]">
+                              Intel ↗
+                            </span>
                           </button>
-                        )}
 
-                        <button
-                          onClick={() => dreamCompanyMutation.mutate(job.company)}
-                          disabled={dreamCompanyMutation.isPending}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-all flex items-center gap-1 border cursor-pointer ${
-                            isDreamCompany
-                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                              : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border-zinc-800'
-                          }`}
-                        >
-                          <Target className={`w-2.5 h-2.5 ${isDreamCompany ? 'text-amber-400' : 'text-zinc-500'}`} />
-                          <span>{isDreamCompany ? 'Dream Company' : '+ Dream Target'}</span>
-                        </button>
+                          {job.cooldown_policy && (
+                            <button
+                              type="button"
+                              onClick={() => setDeepDiveOpen(true)}
+                              className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-mono inline-flex items-center gap-1 hover:bg-amber-500/25 transition cursor-pointer"
+                              title={job.cooldown_policy.description}
+                            >
+                              <Clock className="w-2.5 h-2.5" /> {job.cooldown_policy.cooldown_days}d Cooldown
+                            </button>
+                          )}
 
+                          <button
+                            onClick={() => dreamCompanyMutation.mutate(job.company)}
+                            disabled={dreamCompanyMutation.isPending}
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition inline-flex items-center gap-1 border cursor-pointer ${
+                              isDreamCompany
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                : 'bg-white/[0.04] text-[#A8A59D] hover:text-[#F3EFE7] border-white/10'
+                            }`}
+                          >
+                            <Target className="w-2.5 h-2.5" />
+                            <span>{isDreamCompany ? 'Dream Company' : '+ Dream Target'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => (isViewed(jobId) ? markAsUnviewed(jobId) : markAsViewed(jobId))}
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono border inline-flex items-center gap-1 transition cursor-pointer ${
+                              !isViewed(jobId)
+                                ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+                                : 'bg-white/[0.04] border-white/10 text-[#A8A59D]'
+                            }`}
+                          >
+                            {!isViewed(jobId) ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5 text-[#5EEAA8]" />}
+                            <span>{!isViewed(jobId) ? 'Unreviewed' : 'Looked At'}</span>
+                          </button>
+
+                          <button
+                            onClick={toggleBookmark}
+                            className="p-1.5 rounded-full bg-white/[0.04] border border-white/10 text-[#A8A59D] hover:text-amber-300 hover:border-amber-500/30 transition cursor-pointer"
+                            title={job.is_bookmarked ? 'Bookmarked Role' : 'Bookmark Role'}
+                          >
+                            <Star className={`w-3.5 h-3.5 ${job.is_bookmarked ? 'fill-amber-400 text-amber-400' : ''}`} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Top Action Launchpad */}
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap w-full lg:w-auto pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10">
+                      {applyUrl && (
                         <button
                           type="button"
-                          onClick={() => (isViewed(jobId) ? markAsUnviewed(jobId) : markAsViewed(jobId))}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border flex items-center gap-1 transition-all cursor-pointer ${
-                            !isViewed(jobId)
-                              ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                          }`}
+                          onClick={() => autoApplyMutation.mutate({ url: applyUrl, jobId: job.id })}
+                          disabled={autoApplyMutation.isPending}
+                          className="pill pill-c h-10 px-5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
-                          {!isViewed(jobId) ? <EyeOff className="w-2.5 h-2.5 text-cyan-400" /> : <Eye className="w-2.5 h-2.5 text-emerald-400" />}
-                          <span>{!isViewed(jobId) ? 'Unreviewed' : 'Looked At'}</span>
+                          <Zap className="w-3.5 h-3.5 fill-white" />
+                          <span>{autoApplyMutation.isPending ? 'Preparing...' : '1-Click Auto-Fill'}</span>
+                        </button>
+                      )}
+
+                      {applyUrl && <CareersPortalExplorer job={job} />}
+
+                      {/* Track Status Dropdown */}
+                      <div className="relative">
+                        <button
+                          onClick={() => setTrackingDropdownOpen(!trackingDropdownOpen)}
+                          disabled={trackMutation.isPending}
+                          className={`h-10 px-4 rounded-full border text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer ${
+                            currentApplication
+                              ? 'bg-emerald-500/15 text-[#5EEAA8] border-emerald-500/35'
+                              : 'bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] border-white/15'
+                          }`}
+                          title="Track Application Status"
+                        >
+                          <ListTodo className={`w-3.5 h-3.5 ${currentApplication ? 'text-[#5EEAA8]' : 'text-[#8C97FF]'}`} />
+                          <span className="capitalize">{trackMutation.isPending ? 'Saving...' : currentApplication ? currentApplication.status : 'Track'}</span>
+                          <ChevronDown className="w-3 h-3 opacity-70" />
                         </button>
 
-                        <button
-                          onClick={toggleBookmark}
-                          className="p-1 rounded-md text-zinc-400 hover:text-amber-300 transition-colors cursor-pointer"
-                          title={job.is_bookmarked ? "Bookmarked Role" : "Bookmark Role"}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${job.is_bookmarked ? 'fill-amber-400 text-amber-400' : 'text-zinc-500'}`} />
-                        </button>
+                        {trackingDropdownOpen && (
+                          <div className="absolute right-0 top-full mt-2 w-52 bg-[#0B0C10] border border-white/15 rounded-2xl shadow-2xl p-1.5 z-50 space-y-1">
+                            <div className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] px-2.5 py-1">
+                              Set Pipeline Status
+                            </div>
+                            {[
+                              { id: 'saved', label: 'Wishlist / Saved' },
+                              { id: 'applied', label: 'Applied' },
+                              { id: 'interviewing', label: 'Interviewing' },
+                              { id: 'offer', label: 'Offer Received' },
+                            ].map((st) => (
+                              <button
+                                key={st.id}
+                                onClick={() => trackMutation.mutate({ jobData: job, status: st.id })}
+                                className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition flex items-center justify-between cursor-pointer ${
+                                  currentApplication?.status === st.id
+                                    ? 'bg-[#2F3DFF]/25 text-[#F3EFE7] font-semibold'
+                                    : 'text-[#C9C6BE] hover:bg-white/[0.06] hover:text-[#F3EFE7]'
+                                }`}
+                              >
+                                <span>{st.label}</span>
+                                {currentApplication?.status === st.id ? (
+                                  <Check className="w-3.5 h-3.5 text-[#5EEAA8]" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5 text-[#A8A59D]" />
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Top Action Launchpad */}
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap w-full lg:w-auto pt-2 lg:pt-0 border-t lg:border-t-0 border-zinc-800">
-                    {applyUrl && (
+                  {/* Upfront Vital Factors Strip */}
+                  <div className="flex flex-wrap items-center gap-2 pt-4 border-t border-white/[0.08] text-xs">
+                    <span className="h-7 px-3 rounded-full text-[11px] font-medium bg-white/[0.04] border border-white/10 text-[#D8D4CA] inline-flex items-center gap-1.5">
+                      {workMode.type === 'remote' ? <Globe className="w-3 h-3 text-[#5EEAA8]" /> : workMode.type === 'hybrid' ? <Laptop className="w-3 h-3 text-[#8C97FF]" /> : <Building2 className="w-3 h-3 text-[#A8A59D]" />}
+                      <span>{workMode.label} · {workMode.sublabel}</span>
+                    </span>
+
+                    <span className="h-7 px-3 rounded-full text-[11px] font-medium bg-white/[0.04] border border-white/10 text-[#D8D4CA] inline-flex items-center gap-1.5 cursor-help" title={`${comp.note} (Base condition: ₹600,000 INR lower threshold)`}>
+                      <IndianRupee className="w-3 h-3 text-[#5EEAA8]" />
+                      <span>{comp.display}</span>
+                    </span>
+
+                    <span className="h-7 px-3 rounded-full text-[11px] font-medium bg-white/[0.04] border border-white/10 text-[#D8D4CA] inline-flex items-center gap-1.5 cursor-help" title={release.applyFactor}>
+                      {release.isFresh ? <Zap className="w-3 h-3 text-[#5EEAA8]" /> : <Calendar className="w-3 h-3 text-[#A8A59D]" />}
+                      <span>{release.label}</span>
+                    </span>
+
+                    <span className="h-7 px-3 rounded-full text-[11px] bg-white/[0.04] border border-white/10 text-[#D8D4CA] inline-flex items-center gap-1.5">
+                      <MapPin className="w-3 h-3 text-[#8C97FF]" />
+                      <span>{job.location || 'India Tech Hub'}</span>
+                    </span>
+
+                    <span className="h-7 px-3 rounded-full text-[11px] bg-white/[0.04] border border-white/10 text-[#D8D4CA] inline-flex items-center">
+                      {cgpaCutoff ? `Min ${cgpaCutoff} CGPA` : 'No CGPA Cutoff'}
+                    </span>
+
+                    <span className="h-7 px-3 rounded-full text-[11px] bg-white/[0.04] border border-white/10 text-[#D8D4CA] inline-flex items-center">
+                      {isIntern ? 'Internship / Trainee' : formatSeniority(job.seniority_required)}
+                    </span>
+
+                    <div className="h-7 px-3 rounded-full bg-white/[0.04] border border-white/10 inline-flex items-center gap-1.5 text-[11px] text-[#D8D4CA] relative">
+                      <Clock className="w-3 h-3 text-[#A8A59D]" />
+                      <span>{formatDeadlineDate(job.deadline)}</span>
                       <button
-                        type="button"
-                        onClick={() => autoApplyMutation.mutate({ url: applyUrl, jobId: job.id })}
-                        disabled={autoApplyMutation.isPending}
-                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold transition-all shadow-[0_0_15px_rgba(16,185,129,0.3)] flex items-center gap-1.5 active:scale-95 cursor-pointer disabled:opacity-50"
+                        onClick={() => {
+                          setDeadlineInput(job.deadline ? job.deadline.split('T')[0] : '')
+                          setIsEditingDeadline(!isEditingDeadline)
+                        }}
+                        className="text-[10px] font-mono text-[#8C97FF] hover:text-[#C9CCFF] ml-1 underline cursor-pointer"
                       >
-                        <Zap className="w-3.5 h-3.5 fill-white" />
-                        <span>{autoApplyMutation.isPending ? 'Preparing...' : '1-Click Auto-Fill'}</span>
+                        {job.deadline ? 'Edit' : '+ Set'}
                       </button>
-                    )}
-
-                    {applyUrl && <CareersPortalExplorer job={job} />}
-
-                    {/* Track Status Dropdown */}
-                    <div className="relative">
-                      <button
-                        onClick={() => setTrackingDropdownOpen(!trackingDropdownOpen)}
-                        disabled={trackMutation.isPending}
-                        className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer ${
-                          currentApplication
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                            : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-zinc-700'
-                        }`}
-                        title="Track Application Status"
-                      >
-                        <ListTodo className={`w-3.5 h-3.5 ${currentApplication ? 'text-emerald-400' : 'text-indigo-400'}`} />
-                        <span className="capitalize">{trackMutation.isPending ? 'Saving...' : currentApplication ? currentApplication.status : 'Track'}</span>
-                        <ChevronDown className="w-3 h-3 text-zinc-400" />
-                      </button>
-
-                      {trackingDropdownOpen && (
-                        <div className="absolute right-0 top-full mt-2 w-48 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1.5 z-50 space-y-1">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 px-2 py-1">
-                            Set Pipeline Status
-                          </div>
-                          {[
-                            { id: 'saved', label: 'Wishlist / Saved' },
-                            { id: 'applied', label: 'Applied' },
-                            { id: 'interviewing', label: 'Interviewing' },
-                            { id: 'offer', label: 'Offer Received' },
-                          ].map((st) => (
-                            <button
-                              key={st.id}
-                              onClick={() => trackMutation.mutate({ jobData: job, status: st.id })}
-                              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
-                                currentApplication?.status === st.id
-                                  ? 'bg-indigo-600/30 text-indigo-200 font-bold'
-                                  : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                              }`}
-                            >
-                              <span>{st.label}</span>
-                              {currentApplication?.status === st.id ? (
-                                <Check className="w-3.5 h-3.5 text-indigo-400" />
-                              ) : (
-                                <ChevronRight className="w-3 h-3 text-zinc-500" />
-                              )}
-                            </button>
-                          ))}
+                      {isEditingDeadline && (
+                        <div className="absolute top-full left-0 mt-2 p-3 bg-[#0B0C10] border border-white/15 rounded-2xl shadow-2xl z-50 flex items-center gap-2">
+                          <input
+                            type="date"
+                            value={deadlineInput}
+                            onChange={(e) => setDeadlineInput(e.target.value)}
+                            className="bg-white/[0.04] border border-white/15 rounded-lg px-2.5 py-1 text-xs text-[#F3EFE7] focus:outline-none focus:border-[#8C97FF]"
+                          />
+                          <button
+                            onClick={handleSaveDeadline}
+                            className="px-3 py-1 rounded-full bg-[#2F3DFF] hover:bg-[#3D4CFF] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Save
+                          </button>
+                          <button
+                            onClick={() => setIsEditingDeadline(false)}
+                            className="text-[#A8A59D] hover:text-[#F3EFE7] p-1 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Upfront Vital Factors Strip */}
-                <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-zinc-800/60 text-xs">
-                  {/* 1. Work Mode Badge */}
-                  <span className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 shrink-0 ${workMode.badgeClass}`}>
-                    {workMode.type === 'remote' ? <Globe className="w-3.5 h-3.5 text-emerald-400" /> : workMode.type === 'hybrid' ? <Laptop className="w-3.5 h-3.5 text-indigo-400" /> : <Building2 className="w-3.5 h-3.5 text-zinc-400" />}
-                    <span>{workMode.label} ({workMode.sublabel})</span>
-                  </span>
+                {/* Experience Eligibility Warning Strip (for clamped Senior / 3+ YoE roles) */}
+                {job.entry_level_eligible === false && (
+                  <div className="border-t border-rose-500/25 bg-rose-500/10 px-6 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
+                      <span>
+                        <strong className="font-semibold">Not Entry-Level Eligible:</strong>{' '}
+                        {job.eligibility_reason || 'Role requires more experience than 0–2 years.'} Score clamped to ≤ 25 (Skip).
+                      </span>
+                    </div>
+                  </div>
+                )}
 
-                  {/* 2. Upfront Compensation (vs ₹6L Lower Threshold) */}
-                  <span className={`px-2.5 py-1 rounded-lg text-[11px] border flex items-center gap-1.5 shrink-0 cursor-help ${comp.badgeClass}`} title={`${comp.note} (Base condition: ₹600,000 INR lower threshold)`}>
-                    <IndianRupee className="w-3.5 h-3.5 text-current" />
-                    <span>{comp.display}</span>
-                  </span>
-
-                  {/* 3. Opening Release Recency */}
-                  <span className={`px-2.5 py-1 rounded-lg text-[11px] border flex items-center gap-1.5 shrink-0 cursor-help ${release.badgeClass}`} title={release.applyFactor}>
-                    {release.isFresh ? <Zap className="w-3.5 h-3.5 fill-emerald-400/20 text-emerald-400" /> : <Calendar className="w-3.5 h-3.5 text-zinc-400" />}
-                    <span>{release.label}</span>
-                  </span>
-
-                  {/* 4. Geographic City Pill */}
-                  <span className="flex items-center gap-1.5 text-[11px] text-zinc-300 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800">
-                    <MapPin className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>{job.location || 'India Tech Hub'}</span>
-                  </span>
-
-                  {/* Academic Cutoff */}
-                  <span className="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-300 border border-zinc-800 font-medium">
-                    {cgpaCutoff ? `Min ${cgpaCutoff} CGPA` : 'No CGPA Cutoff'}
-                  </span>
-
-                  {/* Seniority Track */}
-                  <span className="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-300 border border-zinc-800 font-medium">
-                    {isIntern ? 'Internship / Trainee' : formatSeniority(job.seniority_required)}
-                  </span>
-
-                  {/* Formatted Deadline with Clean Popover */}
-                  <div className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center gap-1.5 text-[11px] text-zinc-300 relative">
-                    <Clock className="w-3 h-3 text-zinc-400" />
-                    <span>{formatDeadlineDate(job.deadline)}</span>
+                {/* Company Cooldown Callout Strip if Applicable */}
+                {job.cooldown_policy && (
+                  <div className="border-t border-amber-500/25 bg-amber-500/10 px-6 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-amber-200">
+                      <Clock className="w-4 h-4 shrink-0 text-amber-300" />
+                      <span className="font-medium">
+                        {job.cooldown_policy.company_name} enforces a {job.cooldown_policy.cooldown_days}-day reapplication cooldown.
+                      </span>
+                      <span className="hidden sm:inline text-[#C9C6BE]">
+                        {job.cooldown_policy.recommendation}
+                      </span>
+                    </div>
                     <button
-                      onClick={() => {
-                        setDeadlineInput(job.deadline ? job.deadline.split('T')[0] : '')
-                        setIsEditingDeadline(!isEditingDeadline)
-                      }}
-                      className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold ml-1 transition-colors underline cursor-pointer"
+                      onClick={() => setDeepDiveOpen(true)}
+                      className="text-amber-300 hover:text-amber-200 font-mono text-[11px] shrink-0 underline cursor-pointer"
                     >
-                      {job.deadline ? 'Edit' : '+ Set'}
+                      Policy Details →
                     </button>
-                    {isEditingDeadline && (
-                      <div className="absolute top-full left-0 mt-2 p-3 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl z-50 flex items-center gap-2">
-                        <input
-                          type="date"
-                          value={deadlineInput}
-                          onChange={(e) => setDeadlineInput(e.target.value)}
-                          className="bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
-                        />
-                        <button
-                          onClick={handleSaveDeadline}
-                          className="bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded-lg text-xs font-bold"
-                        >
-                          Save
-                        </button>
-                        <button
-                          onClick={() => setIsEditingDeadline(false)}
-                          className="text-zinc-400 hover:text-zinc-200 p-1"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
                   </div>
+                )}
+              </section>
+
+              {/* 2. SIX-FACTOR VITAL METRIC GRID */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <div className="glass p-4 rounded-2xl border border-white/10">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] block">Match Score</span>
+                  <span className={`font-serif text-3xl leading-tight mt-0.5 block ${scoreTextClass}`}>{displayScore}%</span>
+                  <span className="text-[11px] text-[#A8A59D] block truncate">{vStyle.label}</span>
+                </div>
+
+                <div className="glass p-4 rounded-2xl border border-white/10">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] block">Work Mode</span>
+                  <span className="text-sm font-medium text-[#F3EFE7] mt-2 flex items-center gap-1.5 truncate">
+                    {workMode.type === 'remote' ? <Globe className="w-3.5 h-3.5 text-[#5EEAA8] shrink-0" /> : workMode.type === 'hybrid' ? <Laptop className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" /> : <Building2 className="w-3.5 h-3.5 text-[#A8A59D] shrink-0" />}
+                    <span>{workMode.label}</span>
+                  </span>
+                  <span className="text-[11px] text-[#A8A59D] block truncate mt-0.5">{workMode.sublabel}</span>
+                </div>
+
+                <div className="glass p-4 rounded-2xl border border-white/10">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] block">Compensation</span>
+                  <span className={`text-sm font-mono font-semibold mt-2 block truncate ${comp.status === 'above_floor' || comp.status === 'meets_floor' ? 'text-[#5EEAA8]' : 'text-[#F3EFE7]'}`}>
+                    {comp.display}
+                  </span>
+                  <span className="text-[11px] text-[#A8A59D] block truncate mt-0.5" title={comp.note}>{comp.note}</span>
+                </div>
+
+                <div className="glass p-4 rounded-2xl border border-white/10">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] block">Recency</span>
+                  <span className={`text-sm font-medium mt-2 flex items-center gap-1.5 truncate ${release.isFresh ? 'text-[#5EEAA8]' : 'text-[#F3EFE7]'}`}>
+                    {release.isFresh ? <Zap className="w-3.5 h-3.5 shrink-0" /> : <Calendar className="w-3.5 h-3.5 text-[#A8A59D] shrink-0" />}
+                    <span>{release.shortLabel}</span>
+                  </span>
+                  <span className="text-[11px] text-[#A8A59D] block truncate mt-0.5">
+                    {release.isFresh ? 'High response window' : 'Active requisition'}
+                  </span>
+                </div>
+
+                <div className="glass p-4 rounded-2xl border border-white/10">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] block">Role Track</span>
+                  <span className="text-sm font-medium text-[#F3EFE7] mt-2 block truncate">
+                    {isIntern ? 'Internship' : formatSeniority(job.seniority_required)}
+                  </span>
+                  <span className="text-[11px] text-[#A8A59D] block truncate mt-0.5">
+                    {typeof job.min_years_experience === 'number' && job.min_years_experience > 0 ? `${job.min_years_experience}+ yr required` : '0–2 yr friendly'}
+                  </span>
+                </div>
+
+                <div className="glass p-4 rounded-2xl border border-white/10">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] block">Cutoff</span>
+                  <span className="text-sm font-mono font-semibold text-amber-300 mt-2 block truncate">
+                    {cgpaCutoff ? `Min ${cgpaCutoff} CGPA` : 'No Cutoff'}
+                  </span>
+                  <span className="text-[11px] text-[#A8A59D] block truncate mt-0.5">Academic eligibility</span>
                 </div>
               </div>
-
-              {/* Company Cooldown Callout Strip if Applicable */}
-              {job.cooldown_policy && (
-                <div className="border-t border-amber-500/25 bg-amber-500/10 px-5 sm:px-6 py-3 flex items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-amber-300">
-                    <Clock className="w-4 h-4 shrink-0 text-amber-400" />
-                    <span className="font-semibold">
-                      {job.cooldown_policy.company_name} enforces a {job.cooldown_policy.cooldown_days}-day reapplication cooldown.
-                    </span>
-                    <span className="hidden sm:inline text-zinc-400">
-                      Strategy: {job.cooldown_policy.recommendation}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => setDeepDiveOpen(true)}
-                    className="text-amber-400 hover:text-amber-300 font-bold shrink-0 underline"
-                  >
-                    View Policy Details →
-                  </button>
-                </div>
-              )}
             </div>
+          )
+        })()}
 
-            {/* 2. SIX-FACTOR VITAL METRIC GRID */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {/* Box 1: Match Score */}
-              <div className="bg-[#141519] p-3.5 rounded-xl border border-[#27272a] shadow-sm">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Match Score
-                </span>
-                <span className="text-lg font-bold font-mono text-emerald-400 mt-0.5 block">
-                  {analysis.match_score}%
-                </span>
-                <span className="text-[10px] text-zinc-400 block truncate">
-                  {vStyle.label}
-                </span>
-              </div>
+        {/* 3. SEGMENTED WORKSPACE TAB BAR */}
+        <div className="flex items-center gap-1 bg-white/[0.04] p-1.5 rounded-full border border-white/10 overflow-x-auto no-scrollbar w-fit max-w-full">
+          {analysis.recommended_resume_title && (
+            <button
+              onClick={() => handleTabChange('resume-target')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition shrink-0 cursor-pointer ${
+                activeTab === 'resume-target'
+                  ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                  : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
+              }`}
+              title={`Recommended Resume: ${analysis.recommended_resume_title}`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Recommended Resume</span>
+            </button>
+          )}
 
-              {/* Box 2: Work Mode */}
-              <div className="bg-[#141519] p-3.5 rounded-xl border border-[#27272a] shadow-sm">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Work Mode
-                </span>
-                <span className="text-xs font-bold text-zinc-100 mt-1 flex items-center gap-1.5 truncate">
-                  {workMode.type === 'remote' ? <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : workMode.type === 'hybrid' ? <Laptop className="w-3.5 h-3.5 text-indigo-400 shrink-0" /> : <Building2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />}
-                  <span>{workMode.label}</span>
-                </span>
-                <span className="text-[10px] text-zinc-400 block truncate">
-                  {workMode.sublabel}
-                </span>
-              </div>
-
-              {/* Box 3: Compensation (Calibrated to ₹6L Floor) */}
-              <div className="bg-[#141519] p-3.5 rounded-xl border border-[#27272a] shadow-sm">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Compensation
-                </span>
-                <span className={`text-xs font-bold font-mono mt-1 block truncate ${comp.status === 'above_floor' ? 'text-emerald-400' : comp.status === 'meets_floor' ? 'text-emerald-300' : 'text-zinc-200'}`}>
-                  {comp.display}
-                </span>
-                <span className="text-[10px] text-zinc-400 block truncate" title={`${comp.note} (Base condition: ₹600k lower threshold)`}>
-                  {comp.note}
-                </span>
-              </div>
-
-              {/* Box 4: Release Timing */}
-              <div className="bg-[#141519] p-3.5 rounded-xl border border-[#27272a] shadow-sm">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Release Recency
-                </span>
-                <span className={`text-xs font-bold mt-1 flex items-center gap-1.5 truncate ${release.isFresh ? 'text-emerald-400' : 'text-zinc-200'}`}>
-                  {release.isFresh ? <Zap className="w-3.5 h-3.5 fill-emerald-400/20 text-emerald-400 shrink-0" /> : <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />}
-                  <span>{release.shortLabel}</span>
-                </span>
-                <span className="text-[10px] text-zinc-400 block truncate" title={release.applyFactor}>
-                  {release.isFresh ? '🔥 High Response' : '📅 Active Requisition'}
-                </span>
-              </div>
-
-              {/* Box 5: Role Track */}
-              <div className="bg-[#141519] p-3.5 rounded-xl border border-[#27272a] shadow-sm">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Role Track
-                </span>
-                <span className="text-xs font-semibold text-zinc-200 mt-1 block truncate">
-                  {isIntern ? 'Internship' : formatSeniority(job.seniority_required)}
-                </span>
-                <span className="text-[10px] text-zinc-400 block truncate">
-                  {job.min_years_experience !== null && job.min_years_experience !== undefined ? `${job.min_years_experience} yr min exp` : 'Fresher Friendly'}
-                </span>
-              </div>
-
-              {/* Box 6: Academic Cutoff */}
-              <div className="bg-[#141519] p-3.5 rounded-xl border border-[#27272a] shadow-sm">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 block">
-                  Academic Cutoff
-                </span>
-                <span className="text-xs font-semibold font-mono text-amber-300 mt-1 block truncate">
-                  {cgpaCutoff ? `Min ${cgpaCutoff} CGPA` : 'No CGPA Cutoff'}
-                </span>
-                <span className="text-[10px] text-zinc-400 block truncate">
-                  Open to all candidates
-                </span>
-              </div>
-            </div>
-          </div>
-        )
-      })()}
-
-      {/* 3. SEGMENTED WORKSPACE TAB NAVIGATION */}
-      <div className="flex items-center gap-1.5 bg-[#141519] p-1.5 rounded-2xl border border-[#27272a] backdrop-blur-md overflow-x-auto custom-scrollbar">
-        {/* Recommended Resume Tab */}
-        {analysis.recommended_resume_title && (
           <button
-            onClick={() => handleTabChange('resume-target')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 border cursor-pointer ${
-              activeTab === 'resume-target'
-                ? 'bg-indigo-600 text-white shadow-sm border-indigo-500'
-                : 'bg-indigo-500/10 text-indigo-300 hover:text-white hover:bg-indigo-500/20 border-indigo-500/30'
+            onClick={() => handleTabChange('analysis')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition shrink-0 cursor-pointer ${
+              activeTab === 'analysis'
+                ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
             }`}
-            title={`Recommended Resume: ${analysis.recommended_resume_title}`}
           >
-            <FileText className="w-3.5 h-3.5 text-indigo-300" />
-            <span>Recommended Resume</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <Activity className="w-3.5 h-3.5" />
+            <span>Analysis &amp; Intel</span>
           </button>
-        )}
 
-        <button
-          onClick={() => handleTabChange('analysis')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'analysis'
-              ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40 border border-transparent'
-          }`}
-        >
-          <Activity className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Role Analysis &amp; Intel</span>
-        </button>
+          <button
+            onClick={() => handleTabChange('studio')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition shrink-0 cursor-pointer ${
+              activeTab === 'studio'
+                ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Tailoring Studio</span>
+            {analysis.missing_keywords && analysis.missing_keywords.length > 0 && (
+              <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded-full ${
+                activeTab === 'studio'
+                  ? 'bg-[#0A0A0C]/15 text-[#0A0A0C]'
+                  : 'bg-amber-500/20 text-amber-300'
+              }`}>
+                {analysis.missing_keywords.length}
+              </span>
+            )}
+          </button>
 
-        <button
-          onClick={() => handleTabChange('studio')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'studio'
-              ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40 border border-transparent'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Tailoring Studio</span>
-          {analysis.missing_keywords && analysis.missing_keywords.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold">
-              {analysis.missing_keywords.length} Gaps
-            </span>
-          )}
-        </button>
+          <button
+            onClick={() => handleTabChange('coach')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition shrink-0 cursor-pointer ${
+              activeTab === 'coach'
+                ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>Interview Coach</span>
+          </button>
 
-        <button
-          onClick={() => handleTabChange('coach')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'coach'
-              ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40 border border-transparent'
-          }`}
-        >
-          <Bot className="w-3.5 h-3.5 text-purple-400" />
-          <span>Interview Coach</span>
-        </button>
+          <button
+            onClick={() => handleTabChange('description')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition shrink-0 cursor-pointer ${
+              activeTab === 'description'
+                ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Job Description</span>
+          </button>
+        </div>
 
-        <button
-          onClick={() => handleTabChange('description')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeTab === 'description'
-              ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700'
-              : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40 border border-transparent'
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5 text-sky-400" />
-          <span>Job Description</span>
-        </button>
-      </div>
+        {/* 4. TAB PANELS */}
 
-      {/* 4. TAB PANELS */}
-
-      {/* TAB 1: ROLE ANALYSIS & COMPANY INTEL */}
-      {activeTab === 'analysis' && (
-        <div className="space-y-6 animate-in fade-in duration-300">
-          
-          {/* Matched vs Missing Skills Matrix */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Matched Skills */}
-            <div className="bg-zinc-900/50 p-6 rounded-2xl border border-zinc-800/80 backdrop-blur-sm shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Verified Matched Proficiencies
-                </h3>
-                <span className="text-[11px] font-semibold text-zinc-500">
-                  {analysis.matched_keywords?.length || 0} proficiencies
+        {/* TAB 1: ROLE ANALYSIS & COMPANY INTEL */}
+        {activeTab === 'analysis' && (
+          <div className="flex flex-col gap-5 animate-in fade-in duration-300">
+            {/* Executive Reasoning Card */}
+            {(job.reasoning || analysis.reasoning) && (
+              <div className="glass p-6 rounded-2xl border border-white/10 space-y-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-[#8C97FF] block">
+                  / Scoring Verdict Summary
                 </span>
+                <p className="text-sm text-[#D8D4CA] leading-relaxed">
+                  {cleanReasoning(job.reasoning || analysis.reasoning)}
+                </p>
               </div>
+            )}
 
-              <div className="flex flex-wrap gap-2">
-                {analysis.matched_keywords?.map((kw: string) => (
-                  <span 
-                    key={kw} 
-                    className="px-3 py-1 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded-xl text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <Check className="w-3 h-3 text-emerald-400" />
-                    {kw}
-                  </span>
-                ))}
-                {!analysis.matched_keywords?.length && (
-                  <span className="text-xs text-zinc-500 italic">No direct keyword overlap identified.</span>
-                )}
-              </div>
-            </div>
-
-            {/* Missing Requirements with 1-Click Action */}
-            <div className="bg-zinc-900/50 p-6 rounded-2xl border border-zinc-800/80 backdrop-blur-sm shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4" />
-                  Potential Gaps & Missing Keywords
-                </h3>
-                <span className="text-[11px] font-semibold text-zinc-500">Click to weave in</span>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {analysis.missing_keywords?.map((kw: string) => (
-                  <button 
-                    key={kw}
-                    onClick={() => handleWeaveSkillIntoStudio(kw)}
-                    className="px-3 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 hover:border-amber-500/40 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all group"
-                    title="Click to switch to Tailoring Studio and weave into prompt"
-                  >
-                    <span>{kw}</span>
-                    <Sparkles className="w-3 h-3 text-amber-400 group-hover:scale-125 transition-transform" />
-                  </button>
-                ))}
-                {!analysis.missing_keywords?.length && (
-                  <div className="text-xs text-emerald-400 flex items-center gap-1.5 bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/20 w-full">
+            {/* Matched vs Missing Skills Matrix */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="glass p-6 rounded-2xl border border-white/10 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-mono text-[11px] uppercase tracking-wider text-[#5EEAA8] flex items-center gap-2">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>No missing technical requirements detected!</span>
+                    Matched From Your Resume
+                  </h3>
+                  <span className="font-mono text-[10px] text-[#A8A59D]">
+                    {analysis.matched_keywords?.length || 0} skills
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {analysis.matched_keywords?.map((kw: string) => (
+                    <span
+                      key={kw}
+                      className="px-3 py-1 bg-emerald-500/10 text-[#5EEAA8] border border-emerald-500/30 rounded-full text-xs font-mono inline-flex items-center gap-1.5"
+                    >
+                      <Check className="w-3 h-3" />
+                      {kw}
+                    </span>
+                  ))}
+                  {!analysis.matched_keywords?.length && (
+                    <span className="text-xs text-[#A8A59D] italic">No direct keyword overlap identified.</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="glass p-6 rounded-2xl border border-white/10 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-mono text-[11px] uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    Gaps To Address
+                  </h3>
+                  <span className="font-mono text-[10px] text-[#A8A59D]">Click to tailor</span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {analysis.missing_keywords?.map((kw: string) => (
+                    <button
+                      key={kw}
+                      onClick={() => handleWeaveSkillIntoStudio(kw)}
+                      className="px-3 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:border-amber-500/50 rounded-full text-xs font-mono inline-flex items-center gap-1.5 transition cursor-pointer group"
+                      title="Switch to Tailoring Studio and weave into prompt"
+                    >
+                      <span>{kw}</span>
+                      <Sparkles className="w-3 h-3 group-hover:scale-110 transition-transform" />
+                    </button>
+                  ))}
+                  {!analysis.missing_keywords?.length && (
+                    <div className="text-xs text-[#5EEAA8] flex items-center gap-1.5 bg-emerald-500/10 p-3 rounded-xl border border-emerald-500/25 w-full">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>No missing technical requirements detected.</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Company Intelligence Grid */}
+            {analysis.company_info ? (
+              <div className="glass p-6 sm:p-8 rounded-2xl border border-white/10 space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+                  <div className="flex items-center gap-2.5">
+                    <Building2 className="w-4 h-4 text-[#8C97FF]" />
+                    <h3 className="font-serif text-2xl text-[#F3EFE7]">
+                      Company intelligence · <i className="italic text-[#A9A59C]">{job.company}</i>
+                    </h3>
                   </div>
-                )}
-              </div>
-            </div>
-
-          </div>
-
-          {/* Company Intelligence Grid */}
-          {analysis.company_info ? (
-            <div className="bg-zinc-900/50 p-6 sm:p-8 rounded-2xl border border-zinc-800/80 backdrop-blur-sm shadow-sm space-y-6">
-              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-4">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-indigo-400" />
-                  Verified Company Intelligence: {job.company}
-                </h3>
-                {analysis.company_info.overall_sentiment && (
-                  <span className="text-xs font-bold px-3 py-1 bg-zinc-800 text-zinc-200 rounded-full border border-zinc-700">
-                    Sentiment: {analysis.company_info.overall_sentiment}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                <div className="p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/60 space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-                    <Users className="w-3 h-3 text-indigo-400" />
-                    Work Culture
-                  </span>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {analysis.company_info.work_culture || 'Engineering-driven culture with structured project cycles.'}
-                  </p>
+                  {analysis.company_info.overall_sentiment && (
+                    <span className="font-mono text-[11px] px-3 py-1 bg-white/[0.05] text-[#D8D4CA] rounded-full border border-white/10">
+                      Sentiment: {analysis.company_info.overall_sentiment}
+                    </span>
+                  )}
                 </div>
 
-                <div className="p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/60 space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-                    <Scale className="w-3 h-3 text-sky-400" />
-                    Work / Life Balance
-                  </span>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {analysis.company_info.work_life_balance || 'Competitive pace aligned with high-growth technology expectations.'}
-                  </p>
-                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="p-4 bg-[#0A0B0F] rounded-2xl border border-white/[0.08] space-y-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-1.5">
+                      <Users className="w-3 h-3 text-[#8C97FF]" />
+                      Work Culture
+                    </span>
+                    <p className="text-xs text-[#C9C6BE] leading-relaxed">
+                      {analysis.company_info.work_culture || 'Engineering-driven culture with structured project cycles.'}
+                    </p>
+                  </div>
 
-                <div className="p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/60 space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-                    <Banknote className="w-3 h-3 text-emerald-400" />
-                    Comp Estimates
-                  </span>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {analysis.company_info.compensation_estimates || 'Market-competitive base pay plus stock equity bands.'}
-                  </p>
-                </div>
+                  <div className="p-4 bg-[#0A0B0F] rounded-2xl border border-white/[0.08] space-y-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-1.5">
+                      <Scale className="w-3 h-3 text-sky-300" />
+                      Work / Life Balance
+                    </span>
+                    <p className="text-xs text-[#C9C6BE] leading-relaxed">
+                      {analysis.company_info.work_life_balance || 'Competitive pace aligned with high-growth technology expectations.'}
+                    </p>
+                  </div>
 
-                <div className="p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/60 space-y-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-                    <Award className="w-3 h-3 text-amber-400" />
-                    Perks & Benefits
-                  </span>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {analysis.company_info.perks || 'Comprehensive healthcare, wellness allowances, and learning stipend.'}
-                  </p>
+                  <div className="p-4 bg-[#0A0B0F] rounded-2xl border border-white/[0.08] space-y-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-1.5">
+                      <Banknote className="w-3 h-3 text-[#5EEAA8]" />
+                      Comp Estimates
+                    </span>
+                    <p className="text-xs text-[#C9C6BE] leading-relaxed">
+                      {analysis.company_info.compensation_estimates || 'Market-competitive base pay plus stock equity bands.'}
+                    </p>
+                  </div>
+
+                  <div className="p-4 bg-[#0A0B0F] rounded-2xl border border-white/[0.08] space-y-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-1.5">
+                      <Award className="w-3 h-3 text-amber-300" />
+                      Perks &amp; Benefits
+                    </span>
+                    <p className="text-xs text-[#C9C6BE] leading-relaxed">
+                      {analysis.company_info.perks || 'Comprehensive healthcare, wellness allowances, and learning stipend.'}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : (
-            <div className="bg-zinc-900/40 p-8 rounded-2xl border border-zinc-800/60 text-center text-xs text-zinc-500">
-              Company intelligence will populate on next automatic pipeline sync.
-            </div>
-          )}
-
-        </div>
-      )}
-
-      {/* TAB 2: TAILORING STUDIO */}
-      {activeTab === 'studio' && (
-        <div className="animate-in fade-in duration-300">
-          <TailoringStudio 
-            jobId={jobId} 
-            missingKeywords={analysis.missing_keywords || []}
-            companyName={job.company}
-            roleTitle={job.role_title}
-            initialPrompt={tailorPrompt}
-          />
-        </div>
-      )}
-
-      {/* TAB 3: AI COPILOT COACH */}
-      {activeTab === 'coach' && (
-        <div className="bg-zinc-900/50 p-6 sm:p-8 rounded-3xl border border-zinc-800/80 shadow-2xl backdrop-blur-xl space-y-6 animate-in fade-in duration-300">
-          <div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Bot className="w-5 h-5 text-purple-400" />
-              Strategic Interview Coach: {job.company}
-            </h3>
-            <p className="text-xs text-zinc-400 mt-1">
-              Simulate technical rounds, prepare system design arguments, and ask questions specific to this role.
-            </p>
-          </div>
-
-          <div className="rounded-2xl overflow-hidden border border-zinc-800">
-            <CopilotCoach jobId={jobId} inline={true} />
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: RAW JOB DESCRIPTION */}
-      {activeTab === 'description' && (
-        <div className="bg-zinc-900/50 p-6 sm:p-8 rounded-3xl border border-zinc-800/80 shadow-2xl backdrop-blur-xl space-y-5 animate-in fade-in duration-300">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-zinc-800/80 pb-4">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <FileText className="w-4 h-4 text-sky-400" />
-                Original Job Requisition Text
-              </h3>
-              <p className="text-xs text-zinc-500 mt-0.5">Directly parsed from official portal posting</p>
-            </div>
-
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-64">
-                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Filter keywords in JD..."
-                  value={jdSearchQuery}
-                  onChange={(e) => setJdSearchQuery(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(job.raw_jd || '')
-                  setCopiedJd(true)
-                  setTimeout(() => setCopiedJd(false), 2000)
-                }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 ${
-                  copiedJd
-                    ? 'bg-[#45dfa4]/15 text-[#45dfa4] border border-[#45dfa4]/30'
-                    : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
-                }`}
-              >
-                {copiedJd ? <Check className="w-3.5 h-3.5 text-[#45dfa4]" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedJd ? 'Copied JD!' : 'Copy JD'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-2xl p-6 text-xs text-zinc-300 leading-relaxed font-mono whitespace-pre-wrap max-h-[500px] overflow-y-auto custom-scrollbar">
-            {job.raw_jd ? (
-              jdSearchQuery ? (
-                job.raw_jd.split('\n').filter((l: string) => l.toLowerCase().includes(jdSearchQuery.toLowerCase())).join('\n') || 'No matching lines found.'
-              ) : (
-                job.raw_jd
-              )
             ) : (
-              <span className="text-zinc-600 italic">No raw job description available for this requisition.</span>
+              <div className="glass p-8 rounded-2xl border border-white/10 text-center text-xs text-[#A8A59D]">
+                Company intelligence will populate on next automatic pipeline sync.
+              </div>
             )}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* TAB 5: RECOMMENDED RESUME TO APPLY FROM */}
-      {activeTab === 'resume-target' && analysis.recommended_resume_title && (
-        <div className="bg-zinc-900/50 p-6 sm:p-8 rounded-3xl border border-zinc-800/80 shadow-2xl backdrop-blur-xl space-y-6 animate-in fade-in duration-300">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-zinc-800/80 pb-5">
+        {/* TAB 2: TAILORING STUDIO */}
+        {activeTab === 'studio' && (
+          <div className="animate-in fade-in duration-300">
+            <TailoringStudio
+              jobId={jobId}
+              missingKeywords={analysis.missing_keywords || []}
+              companyName={job.company}
+              roleTitle={job.role_title}
+              initialPrompt={tailorPrompt}
+            />
+          </div>
+        )}
+
+        {/* TAB 3: AI COPILOT COACH */}
+        {activeTab === 'coach' && (
+          <div className="glass p-6 sm:p-8 rounded-2xl border border-white/10 space-y-5 animate-in fade-in duration-300">
             <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Targeted Submission Variant
-                </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                  {analysis.match_score}% Match Score
-                </span>
-              </div>
-              <h3 className="text-xl font-bold text-white tracking-tight">
-                Recommended Resume for {job.company}
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#8C97FF]">/ Interview Preparation</span>
+              <h3 className="font-serif text-2xl sm:text-3xl text-[#F3EFE7] mt-1">
+                Strategic coach · <i className="italic text-[#A9A59C]">{job.company}</i>
               </h3>
-              <p className="text-xs text-zinc-400 mt-1">
-                Use this specific resume version when submitting your application on the official careers portal.
+              <p className="text-xs text-[#A8A59D] mt-1">
+                Simulate technical rounds, prepare system design arguments, and ask questions specific to this role.
               </p>
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <button
-                onClick={() => handleCopyTitle(analysis.recommended_resume_title)}
-                className="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2 active:scale-95"
-              >
-                {copiedResumeTitle ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedResumeTitle ? 'Title Copied!' : 'Copy Exact Title'}</span>
-              </button>
+            <div className="rounded-2xl overflow-hidden border border-white/10">
+              <CopilotCoach jobId={jobId} inline={true} />
+            </div>
+          </div>
+        )}
 
-              {applyUrl && (
-                <a
-                  href={applyUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 sm:flex-initial bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-zinc-700"
+        {/* TAB 4: RAW JOB DESCRIPTION */}
+        {activeTab === 'description' && (
+          <div className="glass p-6 sm:p-8 rounded-2xl border border-white/10 space-y-5 animate-in fade-in duration-300">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-white/[0.08] pb-4">
+              <div>
+                <h3 className="font-serif text-2xl text-[#F3EFE7] flex items-center gap-2">
+                  Original job requisition
+                </h3>
+                <p className="text-xs text-[#A8A59D] mt-0.5">Directly parsed from the posting source</p>
+              </div>
+
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <label className="flex items-center gap-2 h-9 px-3.5 flex-1 sm:w-64 rounded-full bg-white/[0.04] border border-white/10 focus-within:border-[#8C97FF] transition">
+                  <Search className="w-3.5 h-3.5 text-[#A8A59D] shrink-0" />
+                  <input
+                    type="text"
+                    placeholder="Filter keywords in JD..."
+                    value={jdSearchQuery}
+                    onChange={(e) => setJdSearchQuery(e.target.value)}
+                    className="w-full bg-transparent text-xs text-[#F3EFE7] placeholder:text-[#8E8C86] outline-none"
+                  />
+                </label>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(job.raw_jd || '')
+                    setCopiedJd(true)
+                    setTimeout(() => setCopiedJd(false), 2000)
+                  }}
+                  className={`h-9 px-4 rounded-full text-xs font-medium transition inline-flex items-center gap-1.5 shrink-0 border cursor-pointer ${
+                    copiedJd
+                      ? 'bg-emerald-500/15 text-[#5EEAA8] border-emerald-500/35'
+                      : 'bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] border-white/15'
+                  }`}
                 >
-                  <span>Open Portal</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                  {copiedJd ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedJd ? 'Copied' : 'Copy JD'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-[#0A0B0F] border border-white/[0.08] rounded-2xl p-6 text-xs text-[#D8D4CA] leading-relaxed font-mono whitespace-pre-wrap max-h-[540px] overflow-y-auto custom-scrollbar">
+              {job.raw_jd ? (
+                jdSearchQuery ? (
+                  job.raw_jd.split('\n').filter((l: string) => l.toLowerCase().includes(jdSearchQuery.toLowerCase())).join('\n') || 'No matching lines found.'
+                ) : (
+                  job.raw_jd
+                )
+              ) : (
+                <span className="text-[#A8A59D] italic">No raw job description available for this requisition.</span>
               )}
             </div>
           </div>
+        )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="md:col-span-2 p-6 bg-zinc-950/60 rounded-2xl border border-zinc-800/80 space-y-4">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                <FileText className="w-4 h-4 text-indigo-400" />
-                Selected Resume Identity
-              </div>
-              <div className="text-base sm:text-lg font-bold text-white">
-                {analysis.recommended_resume_title}
-              </div>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                This resume variant was algorithmically matched because its core skills and past experience directly overlap with {analysis.matched_keywords?.length || 'core'} key technical proficiencies required by {job.company} for {job.role_title}.
-              </p>
-
-              <div className="pt-2 border-t border-zinc-800/60 flex flex-wrap gap-2">
-                {analysis.matched_keywords?.map((kw: string) => (
-                  <span key={kw} className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-xs font-medium flex items-center gap-1">
-                    <Check className="w-3 h-3 text-emerald-400" /> {kw}
+        {/* TAB 5: RECOMMENDED RESUME TO APPLY FROM */}
+        {activeTab === 'resume-target' && analysis.recommended_resume_title && (
+          <div className="glass p-6 sm:p-8 rounded-2xl border border-white/10 space-y-6 animate-in fade-in duration-300">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-white/[0.08] pb-5">
+              <div>
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-[#5EEAA8] border border-emerald-500/35">
+                    Targeted Submission Variant
                   </span>
-                ))}
+                  <span className="font-mono text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#2F3DFF]/15 text-[#C9CCFF] border border-[#2F3DFF]/35">
+                    {displayScore}% Fit
+                  </span>
+                </div>
+                <h3 className="font-serif text-3xl text-[#F3EFE7]">
+                  Recommended resume for <i className="italic text-[#A9A59C]">{job.company}</i>
+                </h3>
+                <p className="text-xs text-[#A8A59D] mt-1">
+                  Use this specific resume version when submitting your application.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <button
+                  onClick={() => handleCopyTitle(analysis.recommended_resume_title)}
+                  className="pill pill-c h-10 px-5 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {copiedResumeTitle ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedResumeTitle ? 'Copied' : 'Copy Title'}</span>
+                </button>
+
+                {applyUrl && (
+                  <a
+                    href={applyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-10 px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] text-xs font-medium inline-flex items-center justify-center gap-1.5 border border-white/15"
+                  >
+                    <span>Open Portal</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
               </div>
             </div>
 
-            <div className="p-6 bg-zinc-950/60 rounded-2xl border border-zinc-800/80 space-y-4 flex flex-col justify-between">
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-3 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                  Pre-Submission Steps
-                </h4>
-                <ul className="text-xs text-zinc-300 space-y-2.5">
-                  <li className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
-                    <span>Verify your PDF file in the <Link href="/resumes" className="text-indigo-400 underline font-semibold">Resumes Tab</Link>.</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
-                    <span>Use <button onClick={() => setActiveTab('studio')} className="text-indigo-400 underline font-semibold">Tailoring Studio</button> to export custom single-page DOCX bullets.</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
-                    <span>Submit on {job.company}&apos;s career portal and mark as <strong className="text-white">Applied</strong>.</span>
-                  </li>
-                </ul>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="md:col-span-2 p-6 bg-[#0A0B0F] rounded-2xl border border-white/[0.08] space-y-4">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 text-[#8C97FF]" />
+                  Selected Resume Identity
+                </div>
+                <div className="font-serif text-2xl text-[#F3EFE7]">
+                  {analysis.recommended_resume_title}
+                </div>
+                <p className="text-xs text-[#C9C6BE] leading-relaxed">
+                  Matched because its core skills overlap with {analysis.matched_keywords?.length || 'core'} technical proficiencies required by {job.company} for {job.role_title}.
+                </p>
+
+                <div className="pt-3 border-t border-white/[0.06] flex flex-wrap gap-2">
+                  {analysis.matched_keywords?.map((kw: string) => (
+                    <span key={kw} className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-[#5EEAA8] border border-emerald-500/30 text-[11px] font-mono inline-flex items-center gap-1">
+                      <Check className="w-3 h-3" /> {kw}
+                    </span>
+                  ))}
+                </div>
               </div>
 
-              <Link
-                href="/resumes"
-                className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-200 py-2.5 rounded-xl text-xs font-bold transition-all text-center border border-zinc-800"
-              >
-                Manage All Resume Versions →
-              </Link>
+              <div className="p-6 bg-[#0A0B0F] rounded-2xl border border-white/[0.08] space-y-4 flex flex-col justify-between">
+                <div>
+                  <h4 className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] mb-3 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#8C97FF]" />
+                    Pre-Submission Steps
+                  </h4>
+                  <ul className="text-xs text-[#C9C6BE] space-y-3">
+                    <li className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#2F3DFF]/20 text-[#C9CCFF] font-mono flex items-center justify-center text-[10px] font-semibold shrink-0 mt-0.5">1</span>
+                      <span>Verify your PDF in the <Link href="/resumes" className="text-[#8C97FF] underline">Resumes tab</Link>.</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#2F3DFF]/20 text-[#C9CCFF] font-mono flex items-center justify-center text-[10px] font-semibold shrink-0 mt-0.5">2</span>
+                      <span>Open <button onClick={() => setActiveTab('studio')} className="text-[#8C97FF] underline cursor-pointer">Tailoring Studio</button> to export a single-page DOCX.</span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#2F3DFF]/20 text-[#C9CCFF] font-mono flex items-center justify-center text-[10px] font-semibold shrink-0 mt-0.5">3</span>
+                      <span>Apply on {job.company}&apos;s portal and mark as <strong className="text-[#F3EFE7]">Applied</strong>.</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <Link
+                  href="/resumes"
+                  className="w-full h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] text-xs font-medium transition inline-flex items-center justify-center border border-white/15"
+                >
+                  Manage All Resumes →
+                </Link>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Copilot Auto-Fill Launchpad Modal */}
-      <AutoFillModal
-        isOpen={Boolean(autoFillModalData)}
-        onClose={() => setAutoFillModalData(null)}
-        data={autoFillModalData}
-        onSyncFromResume={handleSyncIdentityFromResume}
-        isSyncingResume={isSyncingResume}
-        onMarkApplied={() => {
-          trackMutation.mutate({ jobData: job, status: 'applied' })
-          setAutoFillModalData(null)
-        }}
-      />
+        {/* Copilot Auto-Fill Launchpad Modal */}
+        <AutoFillModal
+          isOpen={Boolean(autoFillModalData)}
+          onClose={() => setAutoFillModalData(null)}
+          data={autoFillModalData}
+          onSyncFromResume={handleSyncIdentityFromResume}
+          isSyncingResume={isSyncingResume}
+          onMarkApplied={() => {
+            trackMutation.mutate({ jobData: job, status: 'applied' })
+            setAutoFillModalData(null)
+          }}
+        />
 
-      {/* High-Intelligence Executive Company Deep Dive Modal */}
-      <CompanyDeepDiveModal
-        companyName={job?.company}
-        isOpen={deepDiveOpen}
-        onClose={() => setDeepDiveOpen(false)}
-      />
+        {/* High-Intelligence Executive Company Deep Dive Modal */}
+        <CompanyDeepDiveModal
+          companyName={job?.company}
+          isOpen={deepDiveOpen}
+          onClose={() => setDeepDiveOpen(false)}
+        />
+      </main>
     </div>
   )
 }

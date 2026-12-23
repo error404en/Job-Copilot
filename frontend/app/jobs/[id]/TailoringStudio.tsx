@@ -158,105 +158,104 @@ export default function TailoringStudio({
   }
 
   return (
-    <div className="bg-zinc-900/60 rounded-2xl border border-zinc-800/80 shadow-[0_8px_30px_rgb(0,0,0,0.16)] backdrop-blur-xl overflow-hidden font-sans">
-      
+    <div className="glass rounded-2xl border border-white/10 overflow-hidden font-sans">
       {/* Studio Header Bar */}
-      <div className="p-6 border-b border-zinc-800/80 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-gradient-to-r from-zinc-950/80 via-zinc-900/40 to-indigo-950/20">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
-            <Sparkles className="w-5 h-5 text-indigo-400" />
+      <div className="p-6 border-b border-white/[0.08] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-[#08090D]/60">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-[#2F3DFF]/15 border border-[#2F3DFF]/35 flex items-center justify-center text-[#8C97FF] shrink-0">
+            <Sparkles className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-              Application Tailoring Studio
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                Llama 3.3 70B
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-serif text-2xl sm:text-3xl text-[#F3EFE7] leading-none">
+                Tailoring studio
+              </h2>
+              <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-[#5EEAA8] border border-emerald-500/30">
+                Anti-Hallucination
               </span>
-            </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Targeted resume optimization and cover letter synthesis for <span className="text-zinc-200 font-semibold">{companyName}</span>
+            </div>
+            <p className="text-xs text-[#A8A59D] mt-1">
+              Targeted resume bullets and cover letter for <span className="text-[#F3EFE7] font-medium">{companyName}</span>
             </p>
           </div>
         </div>
 
-        {/* Tab Switcher */}
-        <div className="flex items-center bg-zinc-950/80 p-1 rounded-xl border border-zinc-800/80 shadow-inner">
+        {/* Pill Tab Switcher */}
+        <div className="flex items-center bg-white/[0.04] p-1 rounded-full border border-white/10">
           <button
             onClick={() => setActiveTab('bullets')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium transition cursor-pointer ${
               activeTab === 'bullets'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/50'
+                ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            Resume Bullets
+            <span>Resume Bullets</span>
           </button>
           <button
             onClick={() => setActiveTab('cover-letter')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium transition cursor-pointer ${
               activeTab === 'cover-letter'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/50'
+                ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold'
+                : 'text-[#C9C6BE] hover:text-[#F3EFE7]'
             }`}
           >
             <Mail className="w-3.5 h-3.5" />
-            Targeted Letter
+            <span>Cover Letter</span>
           </button>
         </div>
       </div>
 
       {/* Main Studio 2-Column Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[500px]">
-        
-        {/* Left Column: Parameter & Gap Control Panel (4 Cols) */}
-        <div className="lg:col-span-5 p-6 border-b lg:border-b-0 lg:border-r border-zinc-800/80 bg-zinc-950/40 flex flex-col justify-between space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[520px]">
+        {/* Left Column: Controls */}
+        <div className="lg:col-span-5 p-6 border-b lg:border-b-0 lg:border-r border-white/[0.08] bg-[#08090D]/60 flex flex-col justify-between gap-6">
           <div className="space-y-5">
-            
             {/* 1. Missing Keywords Alignment */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-                  <Flame className="w-3.5 h-3.5 text-amber-400" />
-                  ATS Keyword Optimization
+                <label className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-1.5">
+                  <Flame className="w-3 h-3 text-amber-300" />
+                  ATS Keyword Gaps
                 </label>
-                <span className="text-[10px] text-zinc-500 font-medium">Click to include</span>
+                <span className="font-mono text-[10px] text-[#A8A59D]">Click to include</span>
               </div>
 
               {missingKeywords.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto custom-scrollbar p-1">
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto custom-scrollbar">
                   {missingKeywords.map((kw: string) => {
                     const isAdded = customInstructions.includes(kw)
                     return (
                       <button
                         key={kw}
                         onClick={() => handleAddKeywordToPrompt(kw)}
-                        className={`text-xs px-2.5 py-1 rounded-lg border transition-all flex items-center gap-1 font-medium ${
+                        className={`text-xs px-3 py-1 rounded-full border transition inline-flex items-center gap-1 font-mono cursor-pointer ${
                           isAdded
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                            : 'bg-amber-500/10 text-amber-300 border-amber-500/20 hover:border-amber-500/40 hover:bg-amber-500/20'
+                            ? 'bg-emerald-500/15 text-[#5EEAA8] border-emerald-500/35'
+                            : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
                         }`}
                         title="Click to weave into prompt instructions"
                       >
-                        {isAdded ? <Check className="w-3 h-3 text-emerald-400" /> : <Plus className="w-3 h-3 text-amber-400" />}
+                        {isAdded ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
                         {kw}
                       </button>
                     )
                   })}
                 </div>
               ) : (
-                <div className="bg-emerald-500/10 border border-emerald-500/20 p-3 rounded-xl text-xs text-emerald-300 flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Your base resume already encompasses all required keywords for this job!</span>
+                <div className="bg-emerald-500/10 border border-emerald-500/25 p-3 rounded-xl text-xs text-[#5EEAA8] flex items-center gap-2">
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>Your base resume already covers all required keywords.</span>
                 </div>
               )}
             </div>
 
             {/* 2. Tone & Impact Presets */}
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5 mb-2">
-                <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-                Strategic Emphasis Presets
+              <label className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D] flex items-center gap-1.5 mb-2">
+                <Sliders className="w-3 h-3 text-[#8C97FF]" />
+                Emphasis Presets
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {TONE_PRESETS.map((p) => {
@@ -265,10 +264,10 @@ export default function TailoringStudio({
                     <button
                       key={p.id}
                       onClick={() => handleApplyPreset(p)}
-                      className={`text-left p-2.5 rounded-xl border text-xs font-semibold transition-all ${
-                        isSelected 
-                          ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200 shadow-sm'
-                          : 'bg-zinc-900/70 border-zinc-800/80 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      className={`text-left p-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#2F3DFF]/20 border-[#2F3DFF]/50 text-[#F3EFE7]'
+                          : 'bg-white/[0.03] border-white/10 text-[#C9C6BE] hover:text-[#F3EFE7] hover:border-white/20'
                       }`}
                     >
                       {p.label}
@@ -281,13 +280,13 @@ export default function TailoringStudio({
             {/* 3. Custom Directives Textarea */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Custom AI Directives
+                <label className="font-mono text-[10px] uppercase tracking-wider text-[#A8A59D]">
+                  Custom Directives
                 </label>
                 {customInstructions && (
-                  <button 
-                    onClick={() => setCustomInstructions('')} 
-                    className="text-[10px] text-zinc-500 hover:text-zinc-300 transition-colors"
+                  <button
+                    onClick={() => setCustomInstructions('')}
+                    className="font-mono text-[10px] text-[#A8A59D] hover:text-[#F3EFE7] cursor-pointer"
                   >
                     Clear
                   </button>
@@ -296,123 +295,118 @@ export default function TailoringStudio({
               <textarea
                 value={customInstructions}
                 onChange={(e) => setCustomInstructions(e.target.value)}
-                placeholder="e.g. Highlight distributed caching, emphasize Rubrik infrastructure stack, focus on Python & Java projects..."
+                placeholder="e.g. Highlight FastAPI services, emphasize Python & PostgreSQL projects..."
                 rows={3}
-                className="w-full bg-zinc-900/90 border border-zinc-800/80 rounded-xl p-3 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500/60 focus:ring-1 focus:ring-indigo-500/30 transition-all custom-scrollbar resize-none"
+                className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-xs text-[#F3EFE7] placeholder:text-[#8E8C86] focus:outline-none focus:border-[#8C97FF] transition custom-scrollbar resize-none"
               />
             </div>
 
-            {/* 4. Formatting Toggles */}
-            <div className="p-3 bg-zinc-900/50 rounded-xl border border-zinc-800/70 flex items-center justify-between">
-              <label htmlFor="onePageOnlyStudio" className="text-xs text-zinc-300 font-medium cursor-pointer flex flex-col">
-                <span className="font-semibold text-white">Strict 1-Page Layout</span>
-                <span className="text-[11px] text-zinc-500">Concise bullet density tuned for ATS single-page screeners</span>
+            {/* 4. Formatting Toggle */}
+            <div className="p-3.5 bg-white/[0.03] rounded-xl border border-white/10 flex items-center justify-between gap-3">
+              <label htmlFor="onePageOnlyStudio" className="text-xs cursor-pointer flex flex-col">
+                <span className="font-medium text-[#F3EFE7]">Strict 1-Page Layout</span>
+                <span className="text-[11px] text-[#A8A59D]">Concise bullet density tuned for ATS screeners</span>
               </label>
               <input
                 type="checkbox"
                 id="onePageOnlyStudio"
                 checked={onePageOnly}
                 onChange={(e) => setOnePageOnly(e.target.checked)}
-                className="w-4 h-4 rounded bg-zinc-950 border-zinc-700 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                className="w-4 h-4 rounded accent-[#2F3DFF] cursor-pointer"
               />
             </div>
           </div>
 
           {/* Action Trigger Box */}
-          <div className="space-y-3 pt-2">
+          <div className="space-y-2.5 pt-2">
             <button
               onClick={handleGenerate}
               disabled={tailorMutation.isPending}
-              className="w-full bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white py-3 rounded-xl font-bold text-sm transition-all shadow-[0_0_20px_rgba(79,70,229,0.3)] hover:shadow-[0_0_25px_rgba(79,70,229,0.45)] disabled:opacity-50 flex items-center justify-center gap-2 active:scale-[0.99]"
+              className="pill pill-c w-full h-11 text-xs font-semibold disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {tailorMutation.isPending ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                  <span>Synthesizing Tailored {activeTab === 'bullets' ? 'Bullets' : 'Letter'}...</span>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Synthesizing {activeTab === 'bullets' ? 'Bullets' : 'Letter'}...</span>
                 </>
               ) : (
                 <>
-                  <Sparkles className="w-4 h-4 text-indigo-200" />
+                  <Sparkles className="w-3.5 h-3.5" />
                   <span>Generate Tailored {activeTab === 'bullets' ? 'Bullets' : 'Cover Letter'}</span>
                 </>
               )}
             </button>
 
-            {/* One-click Full Tailored Resume DOCX */}
             <button
               onClick={() => docxMutation.mutate()}
               disabled={docxMutation.isPending}
-              className="w-full bg-zinc-800/80 hover:bg-zinc-800 text-zinc-200 hover:text-white py-2.5 rounded-xl font-semibold text-xs transition-all border border-zinc-700/80 flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] font-medium text-xs transition border border-white/15 inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               {docxMutation.isPending ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-                  <span>Assembling Tailored Resume (.docx)...</span>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#5EEAA8]" />
+                  <span>Building .docx...</span>
                 </>
               ) : (
                 <>
-                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                  <Download className="w-3.5 h-3.5 text-[#5EEAA8]" />
                   <span>Download Tailored Resume (.docx)</span>
                 </>
               )}
             </button>
 
             {docxError && (
-              <div className="bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs p-3 rounded-xl flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs p-3 rounded-xl flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
                 <span>{docxError}</span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Right Column: Live Workspace Canvas (7 Cols) */}
-        <div className="lg:col-span-7 p-6 bg-zinc-950/20 flex flex-col justify-between">
-          
+        {/* Right Column: Live Workspace Canvas */}
+        <div className="lg:col-span-7 p-6 bg-[#050507]/30 flex flex-col justify-between">
           {tailorMutation.isPending ? (
-            /* Loading Shimmer State */
             <div className="h-full flex flex-col justify-center items-center py-16 space-y-4">
               <div className="relative">
-                <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
-                  <Sparkles className="w-6 h-6 text-indigo-400 animate-pulse" />
+                <div className="w-14 h-14 rounded-full bg-[#2F3DFF]/15 border border-[#2F3DFF]/30 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5 text-[#8C97FF] animate-pulse" />
                 </div>
-                <div className="absolute -inset-1 rounded-2xl border-2 border-indigo-500/30 border-t-indigo-500 animate-spin"></div>
+                <div className="absolute -inset-1 rounded-full border-2 border-[#2F3DFF]/25 border-t-[#8C97FF] animate-spin" />
               </div>
               <div className="text-center">
-                <h4 className="text-sm font-bold text-white">Synthesizing with Groq Llama 3.3 70B</h4>
-                <p className="text-xs text-zinc-500 mt-1 max-w-sm">
-                  Analyzing job requisition requirements and aligning experience bullets for maximum ATS match score...
+                <h4 className="font-serif text-2xl text-[#F3EFE7]">Tailoring your narrative...</h4>
+                <p className="text-xs text-[#A8A59D] mt-1 max-w-sm">
+                  Aligning your real experience bullets with {companyName}&apos;s requirements.
                 </p>
               </div>
             </div>
           ) : activeTab === 'bullets' && bullets && bullets.length > 0 ? (
-            /* Generated Bullets Canvas */
             <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Check className="w-4 h-4 text-emerald-400" />
-                    Tailored Resume Bullets ({bullets.length})
+                  <h3 className="font-serif text-2xl text-[#F3EFE7] flex items-center gap-2">
+                    <Check className="w-4 h-4 text-[#5EEAA8]" />
+                    Tailored bullets ({bullets.length})
                   </h3>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">Optimized for ATS parsers and technical hiring managers</p>
+                  <p className="text-[11px] text-[#A8A59D] mt-0.5">Grounded in your uploaded resume — zero fabricated claims</p>
                 </div>
                 <button
                   onClick={() => copyToClipboard(bullets.map(b => `• ${b}`).join('\n'))}
-                  className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 border border-zinc-700/80 active:scale-95"
+                  className="h-8 px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] text-xs font-medium transition inline-flex items-center gap-1.5 border border-white/15 cursor-pointer"
                 >
-                  {copiedAll ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-zinc-400" />}
+                  {copiedAll ? <Check className="w-3.5 h-3.5 text-[#5EEAA8]" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedAll ? 'Copied All' : 'Copy All'}
                 </button>
               </div>
 
-              {/* Broken Links Alert */}
               {brokenLinks && brokenLinks.length > 0 && (
-                <div className="bg-rose-500/10 border border-rose-500/20 p-3.5 rounded-xl">
-                  <h5 className="text-xs font-bold text-rose-400 flex items-center gap-1.5 mb-1.5">
+                <div className="bg-rose-500/10 border border-rose-500/30 p-3.5 rounded-xl">
+                  <h5 className="text-xs font-semibold text-rose-300 flex items-center gap-1.5 mb-1.5">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     Broken Hyperlinks Detected in Resume
                   </h5>
-                  <ul className="text-[11px] text-rose-300/80 space-y-1 list-disc list-inside">
+                  <ul className="text-[11px] text-rose-200/80 space-y-1 list-disc list-inside">
                     {brokenLinks.map((l: any, i: number) => (
                       <li key={i}>
                         <span className="font-mono text-rose-200">{l.url}</span>
@@ -423,25 +417,24 @@ export default function TailoringStudio({
                 </div>
               )}
 
-              {/* Interactive Bullet List */}
               <div className="space-y-2.5 max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
                 {bullets.map((bullet, idx) => {
                   const isCopied = copiedIndex === idx
                   return (
-                    <div 
-                      key={idx} 
-                      className="group bg-zinc-900/80 hover:bg-zinc-900 border border-zinc-800/80 hover:border-zinc-700 p-4 rounded-xl text-xs text-zinc-200 leading-relaxed transition-all relative flex items-start gap-3 shadow-sm"
+                    <div
+                      key={idx}
+                      className="group bg-[#0A0B0F] border border-white/[0.08] hover:border-[#8C97FF]/40 p-4 rounded-2xl text-xs text-[#D8D4CA] leading-relaxed transition relative flex items-start gap-3"
                     >
-                      <span className="text-[10px] font-bold text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded border border-indigo-500/20 shrink-0 mt-0.5">
+                      <span className="font-mono text-[10px] text-[#8C97FF] bg-[#2F3DFF]/15 px-2 py-0.5 rounded-full border border-[#2F3DFF]/30 shrink-0 mt-0.5">
                         #{idx + 1}
                       </span>
-                      <p className="flex-1 pr-6 font-normal text-zinc-300">{bullet}</p>
+                      <p className="flex-1 pr-6">{bullet}</p>
                       <button
                         onClick={() => copyToClipboard(bullet, idx)}
-                        className={`absolute top-3 right-3 p-1.5 rounded-lg transition-all ${
-                          isCopied 
-                            ? 'bg-emerald-500/20 text-emerald-300' 
-                            : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 opacity-0 group-hover:opacity-100'
+                        className={`absolute top-3 right-3 p-1.5 rounded-full transition cursor-pointer ${
+                          isCopied
+                            ? 'bg-emerald-500/20 text-[#5EEAA8]'
+                            : 'text-[#A8A59D] hover:text-[#F3EFE7] hover:bg-white/10 opacity-0 group-hover:opacity-100'
                         }`}
                         title="Copy bullet"
                       >
@@ -453,23 +446,21 @@ export default function TailoringStudio({
               </div>
             </div>
           ) : activeTab === 'cover-letter' && coverLetter ? (
-            /* Generated Cover Letter Canvas */
             <div className="space-y-4 flex flex-col h-full">
-              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Mail className="w-4 h-4 text-indigo-400" />
-                    Targeted Cover Letter for {companyName}
+                  <h3 className="font-serif text-2xl text-[#F3EFE7]">
+                    Targeted cover letter
                   </h3>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
-                    {coverLetter.trim().split(/\s+/).length} words • Approx 1 min read
+                  <p className="text-[11px] font-mono text-[#A8A59D] mt-0.5">
+                    {coverLetter.trim().split(/\s+/).length} words · {companyName}
                   </p>
                 </div>
                 <button
                   onClick={() => copyToClipboard(coverLetter)}
-                  className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 border border-zinc-700/80 active:scale-95"
+                  className="h-8 px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[#F3EFE7] text-xs font-medium transition inline-flex items-center gap-1.5 border border-white/15 cursor-pointer"
                 >
-                  {copiedAll ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-zinc-400" />}
+                  {copiedAll ? <Check className="w-3.5 h-3.5 text-[#5EEAA8]" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedAll ? 'Copied' : 'Copy Letter'}
                 </button>
               </div>
@@ -477,57 +468,51 @@ export default function TailoringStudio({
               <textarea
                 value={coverLetter}
                 onChange={(e) => setCoverLetter(e.target.value)}
-                className="flex-1 w-full bg-zinc-900/80 border border-zinc-800/80 p-4 rounded-xl text-xs text-zinc-300 leading-relaxed custom-scrollbar resize-none focus:outline-none focus:border-indigo-500/50 min-h-[360px]"
+                className="flex-1 w-full bg-[#0A0B0F] border border-white/[0.08] p-5 rounded-2xl text-xs text-[#D8D4CA] leading-relaxed custom-scrollbar resize-none focus:outline-none focus:border-[#8C97FF] min-h-[360px]"
               />
             </div>
           ) : (
-            /* Interactive Blueprint State (No Empty Black Pit!) */
             <div className="h-full flex flex-col justify-center items-center p-6 text-center space-y-5 my-auto">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-purple-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-300 shadow-[0_0_20px_rgba(99,102,241,0.15)]">
-                <Sparkles className="w-6 h-6" />
+              <div className="w-12 h-12 rounded-full bg-[#2F3DFF]/15 border border-[#2F3DFF]/35 flex items-center justify-center text-[#8C97FF]">
+                <Sparkles className="w-5 h-5" />
               </div>
 
-              <div className="max-w-md space-y-2">
-                <h3 className="text-base font-bold text-white tracking-tight">
-                  Ready to Tailor for {roleTitle}
+              <div className="max-w-md space-y-1.5">
+                <h3 className="font-serif text-3xl text-[#F3EFE7]">
+                  Ready to tailor for <i className="italic text-[#A9A59C]">{roleTitle}.</i>
                 </h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Our LLM engine will analyze your candidate profile, integrate verified {companyName} technical requirements, and formulate targeted STAR-method bullets.
+                <p className="text-xs text-[#A8A59D] leading-relaxed">
+                  Aligns your real resume projects with {companyName}&apos;s requirements while preserving every hyperlink intact.
                 </p>
               </div>
 
-              {/* Blueprint Preview Skeleton Cards */}
-              <div className="w-full max-w-md space-y-2.5 text-left opacity-60 pointer-events-none select-none">
-                <div className="p-3 bg-zinc-900/60 rounded-xl border border-dashed border-zinc-800 text-[11px] text-zinc-400 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span>Architected distributed data pipelines with Python & SQL, cutting job latency by 35%...</span>
+              <div className="w-full max-w-md space-y-2 text-left opacity-65 pointer-events-none select-none">
+                <div className="p-3 bg-[#0A0B0F] rounded-xl border border-dashed border-white/15 text-[11px] text-[#C9C6BE] flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#5EEAA8] shrink-0" />
+                  <span>Built low-latency FastAPI backend pipelines with PostgreSQL, improving response speed...</span>
                 </div>
-                <div className="p-3 bg-zinc-900/60 rounded-xl border border-dashed border-zinc-800 text-[11px] text-zinc-400 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
-                  <span>Spearheaded microservice resilience testing to guarantee 99.9% uptime targets...</span>
+                <div className="p-3 bg-[#0A0B0F] rounded-xl border border-dashed border-white/15 text-[11px] text-[#C9C6BE] flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#8C97FF] shrink-0" />
+                  <span>Shipped full-stack workflows end to end with automated tests and clean API contracts...</span>
                 </div>
               </div>
 
               <button
                 onClick={handleGenerate}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md flex items-center gap-2 active:scale-95"
+                className="pill pill-c h-10 px-6 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Synthesize {activeTab === 'bullets' ? 'Resume Bullets' : 'Cover Letter'} Now</span>
+                <span>Synthesize {activeTab === 'bullets' ? 'Resume Bullets' : 'Cover Letter'}</span>
               </button>
             </div>
           )}
 
-          {/* Quick Footer Metric */}
-          <div className="border-t border-zinc-800/60 pt-3 mt-4 flex items-center justify-between text-[11px] text-zinc-500">
-            <span>Powered by Groq Hardware Accelerators</span>
-            <span className="text-zinc-400">Strict ATS Anti-Hallucination Guardrails Active</span>
+          <div className="border-t border-white/[0.08] pt-3 mt-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#A8A59D]">
+            <span>Gemini → Groq Fallback Chain</span>
+            <span>Hyperlink &amp; Anti-Hallucination Guardrails Active</span>
           </div>
-
         </div>
-
       </div>
-
     </div>
   )
 }

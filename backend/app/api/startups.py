@@ -25,6 +25,11 @@ from app.services.job_fetcher import (
     check_role_location_and_relocation,
 )
 from app.services.job_pipeline import ParseRequest, process_and_store_job, run_instant_deterministic_analysis
+from app.services.high_response_boards import (
+    fetch_himalayas_jobs,
+    fetch_high_response_web_boards,
+    build_high_response_board_links,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -539,6 +544,7 @@ class StartupSyncRequest(BaseModel):
     max_per_startup: int = 3
     eligible_only: bool = True
     india_or_remote_only: bool = True
+    include_himalayas: bool = True
 
 
 def _derive_keywords(profile: dict) -> List[str]:
@@ -565,6 +571,32 @@ def _fetch_for_startup(startup: Dict[str, Any], keywords: List[str]) -> List[Dic
     return []
 
 
+_BOARD_SOURCE_LABELS = {
+    "himalayas": "Himalayas",
+    "wellfound": "Wellfound",
+    "hiring_cafe": "Hiring.cafe",
+    "remote_co": "Remote.co",
+}
+
+
+def _infer_startup_source_platform(job: dict) -> str:
+    src = (job.get("source") or "").lower()
+    src_type = (job.get("source_type") or "").lower()
+    for key, label in _BOARD_SOURCE_LABELS.items():
+        if key in src or key in src_type:
+            return label
+    url = (job.get("official_apply_url") or job.get("url") or "").lower()
+    if "himalayas.app" in url:
+        return "Himalayas"
+    if "wellfound.com" in url:
+        return "Wellfound"
+    if "hiring.cafe" in url:
+        return "Hiring.cafe"
+    if "remote.co" in url:
+        return "Remote.co"
+    return "Startup ATS"
+
+
 def _enrich_startup_job(job: dict) -> dict:
     from app.api.jobs import _apply_analysis_and_eligibility_gate
 
@@ -584,6 +616,7 @@ def _enrich_startup_job(job: dict) -> dict:
     analysis = analyses[0] if analyses else {}
     return {
         **job,
+        "source_platform": _infer_startup_source_platform(job),
         "match_score": job.get("match_score") if job.get("match_score") is not None else analysis.get("match_score"),
         "verdict": job.get("verdict") or analysis.get("verdict"),
         "matched_skills": job.get("matched_skills") or analysis.get("matched_keywords") or [],
@@ -772,12 +805,183 @@ def sync_funded_startup_jobs(
             except Exception as store_err:
                 logger.warning("[Startups] Store failed for %s role: %s", s["name"], store_err)
 
+    himalayas_synced = 0
+    if req.include_himalayas and not req.startup_ids:
+        try:
+            h_jobs = fetch_himalayas_jobs(
+                target_roles=profile.get("target_roles") or [],
+                india_or_worldwide=req.india_or_remote_only,
+                max_jobs=12,
+            )
+            for hj in h_jobs:
+                j_url = hj.get("url")
+                if j_url and j_url in existing_urls:
+                    skipped_duplicates += 1
+                    continue
+                parsed_obj = parse_job_description_deterministic(hj.get("raw_jd") or "")
+                parsed_obj.company = hj["company"]
+                parsed_obj.role_title = hj["role_title"]
+                parsed_obj.location = hj.get("location") or "Worldwide (Remote)"
+                p_req = ParseRequest(
+                    raw_jd=hj["raw_jd"],
+                    source="himalayas",
+                    source_type="himalayas",
+                    source_confidence=0.95,
+                    url=j_url,
+                    official_apply_url=j_url,
+                    external_job_id=hj.get("external_job_id"),
+                    company_name=hj["company"],
+                    role_title=hj["role_title"],
+                    use_groq=False,
+                )
+                out = process_and_store_job(p_req, user_id=user_id, background_tasks=None, skip_analysis=True)
+                if j_url:
+                    existing_urls.add(j_url)
+                if out.get("is_duplicate"):
+                    skipped_duplicates += 1
+                    continue
+                if out.get("is_rejected"):
+                    filtered_out_ineligible += 1
+                    continue
+                job_id = out.get("job_id")
+                if job_id:
+                    analysis_row = None
+                    try:
+                        analysis_row = run_instant_deterministic_analysis(job_id, user_id, parsed_obj, hj["raw_jd"], profile, resumes)
+                    except Exception:
+                        pass
+                    if req.eligible_only and analysis_row and analysis_row.get("verdict") == "skip":
+                        try:
+                            supabase.table("jobs").delete().eq("id", job_id).eq("user_id", user_id).execute()
+                        except Exception:
+                            pass
+                        filtered_out_ineligible += 1
+                        continue
+                    synced_count += 1
+                    himalayas_synced += 1
+        except Exception as h_err:
+            logger.warning("[Startups] Himalayas sync failed: %s", h_err)
+
     return {
         "status": "ok",
         "startups_scanned": len(selected),
         "synced_count": synced_count,
+        "himalayas_synced": himalayas_synced,
         "skipped_duplicates": skipped_duplicates,
         "filtered_out_ineligible": filtered_out_ineligible,
+    }
+
+
+@router.post("/sync-boards")
+def sync_high_response_boards(
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Syncs entry-level software & AI roles directly from Himalayas' official public API
+    plus best-effort compliant web search for Wellfound, Hiring.cafe, and Remote.co.
+    """
+    profile = get_or_create_user_profile(user_id)
+    target_roles = profile.get("target_roles") or ["Software Engineer", "Backend Engineer", "AI Engineer"]
+    areas = [a.strip() for a in (profile.get("base_location") or "India").split(",") if a.strip()]
+
+    existing_urls = set()
+    try:
+        ex_res = supabase.table("jobs").select("url").eq("user_id", user_id).execute()
+        existing_urls = {r["url"] for r in (ex_res.data or []) if r.get("url")}
+    except Exception:
+        pass
+
+    resumes = []
+    try:
+        r_res = supabase.table("resume_versions").select("*").eq("user_id", user_id).execute()
+        resumes = r_res.data or []
+    except Exception:
+        pass
+
+    candidates: List[Dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        f_him = executor.submit(fetch_himalayas_jobs, target_roles, True, 20)
+        f_web = executor.submit(fetch_high_response_web_boards, target_roles, areas, 8)
+        for fut in (f_him, f_web):
+            try:
+                candidates.extend(fut.result() or [])
+            except Exception as e:
+                logger.warning("[HighResponseBoards] Worker failed: %s", e)
+
+    synced_count = 0
+    skipped_duplicates = 0
+    filtered_out_ineligible = 0
+    breakdown = {"himalayas": 0, "wellfound": 0, "hiring_cafe": 0, "remote_co": 0}
+
+    for cand in candidates:
+        j_url = cand.get("url")
+        if j_url and j_url in existing_urls:
+            skipped_duplicates += 1
+            continue
+        raw_jd_text = cand.get("raw_jd") or ""
+        role_t = cand.get("role_title") or ""
+        comp = cand.get("company") or ""
+        src = cand.get("source") or "himalayas"
+
+        ok_elig, _ = is_entry_level_eligible(role_t, raw_jd_text)
+        if not ok_elig:
+            filtered_out_ineligible += 1
+            continue
+
+        parsed_obj = parse_job_description_deterministic(raw_jd_text)
+        parsed_obj.company = comp or parsed_obj.company
+        parsed_obj.role_title = role_t or parsed_obj.role_title
+        if cand.get("location"):
+            parsed_obj.location = cand["location"]
+
+        try:
+            p_req = ParseRequest(
+                raw_jd=raw_jd_text,
+                source=src,
+                source_type=cand.get("source_type") or src,
+                source_confidence=cand.get("source_confidence", 0.9),
+                url=j_url,
+                official_apply_url=cand.get("official_apply_url") or j_url,
+                external_job_id=cand.get("external_job_id"),
+                company_name=comp,
+                role_title=role_t,
+                use_groq=False,
+            )
+            out = process_and_store_job(p_req, user_id=user_id, background_tasks=None, skip_analysis=True)
+            if j_url:
+                existing_urls.add(j_url)
+            if out.get("is_duplicate"):
+                skipped_duplicates += 1
+                continue
+            if out.get("is_rejected"):
+                filtered_out_ineligible += 1
+                continue
+            job_id = out.get("job_id")
+            if job_id:
+                analysis_row = None
+                try:
+                    analysis_row = run_instant_deterministic_analysis(job_id, user_id, parsed_obj, raw_jd_text, profile, resumes)
+                except Exception:
+                    pass
+                if analysis_row and analysis_row.get("verdict") == "skip":
+                    try:
+                        supabase.table("jobs").delete().eq("id", job_id).eq("user_id", user_id).execute()
+                    except Exception:
+                        pass
+                    filtered_out_ineligible += 1
+                    continue
+                synced_count += 1
+                if src in breakdown:
+                    breakdown[src] += 1
+        except Exception as store_err:
+            logger.warning("[HighResponseBoards] Store failed for %s: %s", comp, store_err)
+
+    return {
+        "status": "ok",
+        "synced_count": synced_count,
+        "skipped_duplicates": skipped_duplicates,
+        "filtered_out_ineligible": filtered_out_ineligible,
+        "breakdown": breakdown,
     }
 
 
@@ -786,6 +990,7 @@ def get_funded_startup_jobs(
     eligible_only: bool = Query(True),
     user_id: str = Depends(get_current_user),
 ):
+    profile = get_or_create_user_profile(user_id)
     res = (
         supabase.table("jobs")
         .select("*, job_analyses(*)")
@@ -795,11 +1000,12 @@ def get_funded_startup_jobs(
     )
     all_jobs = res.data or []
     startup_names = set(_STARTUP_BY_NAME_LOWER.keys())
+    board_sources = {"funded_startup", "himalayas", "wellfound", "hiring_cafe", "remote_co"}
 
     raw_matched = [
         _enrich_startup_job(j)
         for j in all_jobs
-        if j.get("source") == "funded_startup"
+        if j.get("source") in board_sources
         or (j.get("company") or "").strip().lower() in startup_names
     ]
 
@@ -819,8 +1025,10 @@ def get_funded_startup_jobs(
         matched = raw_matched
 
     matched.sort(key=lambda j: (j.get("match_score") if isinstance(j.get("match_score"), (int, float)) else -1), reverse=True)
+    areas = [a.strip() for a in (profile.get("base_location") or "India").split(",") if a.strip()]
     return {
         "jobs": matched,
         "total": len(matched),
         "hidden_ineligible_count": hidden_ineligible_count,
+        "board_links": build_high_response_board_links(profile.get("target_roles") or [], areas),
     }

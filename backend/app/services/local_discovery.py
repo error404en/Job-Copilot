@@ -437,6 +437,14 @@ def detect_source_platform(job: dict) -> str:
     src_type = (job.get("source_type") or "").lower()
     url = (job.get("official_apply_url") or job.get("url") or "").lower()
 
+    if "himalayas" in src or "himalayas" in src_type or "himalayas.app" in url:
+        return "Himalayas"
+    if "wellfound" in src or "wellfound" in src_type or "wellfound.com" in url:
+        return "Wellfound"
+    if "hiring_cafe" in src or "hiring_cafe" in src_type or "hiring.cafe" in url:
+        return "Hiring.cafe"
+    if "remote_co" in src or "remote_co" in src_type or "remote.co" in url:
+        return "Remote.co"
     if "linkedin" in src or "linkedin" in src_type or "linkedin.com" in url:
         return "LinkedIn"
     if "indeed" in src or "indeed" in src_type or "indeed." in url:
@@ -704,7 +712,9 @@ def fetch_portal_web_local_jobs(
 
 
 def build_local_portal_links(areas: List[str], primary_role: str = "Software Engineer") -> List[dict]:
-    """Generates dynamic, URL-encoded search links for Indeed, LinkedIn, Glassdoor, and Naukri."""
+    """Generates dynamic, URL-encoded search links for high-response boards & local portals."""
+    from app.services.high_response_boards import build_high_response_board_links
+
     clean_areas = [a for a in areas if a.lower() not in ("delhi ncr", "ncr")][:3]
     primary_area = clean_areas[0] if clean_areas else "Gurugram"
     joined_areas = " ".join(clean_areas) if clean_areas else "Gurgaon Noida Delhi"
@@ -713,7 +723,12 @@ def build_local_portal_links(areas: List[str], primary_role: str = "Software Eng
     slug_role = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "software-engineer"
     slug_city = re.sub(r"[^a-z0-9]+", "-", primary_area.lower()).strip("-") or "gurgaon"
 
-    return [
+    high_response = [
+        {"platform": b["platform"], "label": b["label"], "url": b["url"]}
+        for b in build_high_response_board_links([role], clean_areas or [primary_area])
+    ]
+
+    local_portals = [
         {
             "platform": "Indeed",
             "label": f"Indeed · {primary_area} (Entry-Level)",
@@ -735,6 +750,8 @@ def build_local_portal_links(areas: List[str], primary_role: str = "Software Eng
             "url": f"https://www.naukri.com/{slug_role}-jobs-in-{slug_city}?experience=0",
         },
     ]
+
+    return high_response + local_portals
 
 
 def fetch_all_local_sources(areas: List[str], role_keywords: List[str]) -> List[dict]:

@@ -220,6 +220,85 @@ def test_local_jobs_hides_mncs_and_senior_and_matches_ncr():
             assert data["hidden_ineligible_count"] == 1
             comps = [j["company"] for j in data["jobs"]]
             assert comps == ["Ayuta Technologies", "Info Edge"]
-            assert len(data["portal_links"]) == 4
+            assert len(data["portal_links"]) == 8
+            platforms = {pl["platform"] for pl in data["portal_links"]}
+            assert {"Himalayas", "Hiring.cafe", "Wellfound", "Remote.co", "Indeed", "LinkedIn", "Glassdoor", "Naukri"}.issubset(platforms)
     finally:
         app.dependency_overrides.clear()
+
+
+def test_high_response_boards_relevance_and_links():
+    from app.services.high_response_boards import (
+        is_relevant_software_or_ai_role,
+        build_high_response_board_links,
+        fetch_himalayas_jobs,
+    )
+    from app.services.local_discovery import detect_source_platform
+
+    assert is_relevant_software_or_ai_role("Junior Machine Learning Engineer") is True
+    assert is_relevant_software_or_ai_role("Junior Ubuntu Software Engineer") is True
+    assert is_relevant_software_or_ai_role("Binance Accelerator Program - AI Agent Engineer") is True
+    assert is_relevant_software_or_ai_role("Sales Engineer Intern (Mechanical Engineering)") is False
+    assert is_relevant_software_or_ai_role("French Audio Evaluations Specialist - AI Trainer") is False
+    assert is_relevant_software_or_ai_role("DIGITAL GROWTH INTERN – LUXURY RETAIL") is False
+
+    links = build_high_response_board_links(["Backend Engineer"], ["Noida"])
+    assert len(links) == 4
+    urls = {l["platform"]: l["url"] for l in links}
+    assert "himalayas.app" in urls["Himalayas"]
+    assert "hiring.cafe" in urls["Hiring.cafe"]
+    assert "wellfound.com" in urls["Wellfound"]
+    assert "remote.co" in urls["Remote.co"]
+
+    assert detect_source_platform({"source": "himalayas", "url": "https://himalayas.app/jobs/x"}) == "Himalayas"
+    assert detect_source_platform({"source": "wellfound", "url": "https://wellfound.com/jobs/1"}) == "Wellfound"
+    assert detect_source_platform({"source": "hiring_cafe", "url": "https://hiring.cafe/viewjob/1"}) == "Hiring.cafe"
+    assert detect_source_platform({"source": "remote_co", "url": "https://remote.co/job/1"}) == "Remote.co"
+
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {
+        "jobs": [
+            {
+                "title": "Junior Machine Learning Engineer",
+                "companyName": "Acme AI",
+                "applicationLink": "https://himalayas.app/jobs/acme-ml",
+                "guid": "g1",
+                "locationRestrictions": [],
+                "seniority": ["Entry-level"],
+                "description": "<p>Build Python ML pipelines. 0-1 years.</p>",
+            },
+            {
+                "title": "Senior Staff AI Engineer",
+                "companyName": "Big Corp",
+                "applicationLink": "https://himalayas.app/jobs/big-sr",
+                "guid": "g2",
+                "locationRestrictions": [],
+                "seniority": ["Senior"],
+                "description": "<p>8+ years experience required.</p>",
+            },
+            {
+                "title": "Junior Python Developer",
+                "companyName": "US Only Co",
+                "applicationLink": "https://himalayas.app/jobs/us-only",
+                "guid": "g3",
+                "locationRestrictions": ["United States"],
+                "seniority": ["Entry-level"],
+                "description": "<p>US only remote role.</p>",
+            },
+            {
+                "title": "French Audio Evaluations Specialist - AI Trainer",
+                "companyName": "Gig Co",
+                "applicationLink": "https://himalayas.app/jobs/gig",
+                "guid": "g4",
+                "locationRestrictions": [],
+                "seniority": ["Entry-level"],
+                "description": "<p>Evaluate French audio clips.</p>",
+            },
+        ]
+    }
+    with patch("app.services.high_response_boards.requests.get", return_value=fake_resp):
+        out = fetch_himalayas_jobs(["AI Engineer"], india_or_worldwide=True, max_jobs=10)
+        assert len(out) == 1
+        assert out[0]["company"] == "Acme AI"
+        assert out[0]["source"] == "himalayas"

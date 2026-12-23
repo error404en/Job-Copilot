@@ -91,7 +91,7 @@ export default function StartupsPage() {
       setSyncingOne(null)
       const filteredMsg = data.filtered_out_ineligible ? `, filtered out ${data.filtered_out_ineligible} senior/overseas/low-odds role(s)` : ''
       setSyncBanner(
-        `Scanned ${data.startups_scanned} funded startup(s): added ${data.synced_count} eligible scored role(s) (${data.skipped_duplicates} already in feed${filteredMsg}).`
+        `Scanned ${data.startups_scanned} funded startup(s): added ${data.synced_count} eligible scored role(s)${data.himalayas_synced ? ` (incl. ${data.himalayas_synced} from Himalayas)` : ''} (${data.skipped_duplicates} already in feed${filteredMsg}).`
       )
       queryClient.invalidateQueries({ queryKey: ['startup_jobs'] })
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
@@ -101,6 +101,29 @@ export default function StartupsPage() {
     onError: () => {
       setSyncingOne(null)
       setSyncBanner('Could not fetch live startup roles right now. Please try again.')
+    },
+  })
+
+  const syncBoardsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch('/api/startups/sync-boards', { method: 'POST' })
+      if (!res.ok) throw new Error('Failed to sync high-response boards')
+      return res.json()
+    },
+    onSuccess: (data) => {
+      const bd = data.breakdown || {}
+      setSyncBanner(
+        `High-Response Boards synced: added ${data.synced_count} entry-level role(s) ` +
+          `(Himalayas: ${bd.himalayas || 0}, Wellfound: ${bd.wellfound || 0}, Hiring.cafe: ${bd.hiring_cafe || 0}, Remote.co: ${bd.remote_co || 0}). ` +
+          `Filtered out ${data.filtered_out_ineligible || 0} senior/non-tech/low-odds role(s).`
+      )
+      queryClient.invalidateQueries({ queryKey: ['startup_jobs'] })
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      setViewMode('roles')
+      setTimeout(() => setSyncBanner(null), 8000)
+    },
+    onError: () => {
+      setSyncBanner('Could not reach Himalayas / remote boards right now. Try the pre-filtered links below.')
     },
   })
 
@@ -129,6 +152,7 @@ export default function StartupsPage() {
 
   const startups: StartupItem[] = dirData?.startups || []
   const startupJobs: any[] = jobsData?.jobs || []
+  const boardLinks: { platform: string; label: string; url: string; sync_mode: string }[] = jobsData?.board_links || []
 
   const filteredDirectory = useMemo(() => {
     return startups.filter((s) => {
@@ -205,6 +229,15 @@ export default function StartupsPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              disabled={!isSignedIn || syncBoardsMutation.isPending}
+              onClick={() => syncBoardsMutation.mutate()}
+              className="h-11 px-4 rounded-full bg-white/[0.06] border border-white/15 hover:bg-white/[0.12] text-[#F3EFE7] text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-60 transition"
+            >
+              <Globe className={`w-4 h-4 text-[#5EEAA8] ${syncBoardsMutation.isPending ? 'animate-spin' : ''}`} />
+              <span>{syncBoardsMutation.isPending ? 'Syncing Himalayas...' : 'Sync Himalayas Live'}</span>
+            </button>
+            <button
+              type="button"
               disabled={!isSignedIn || syncMutation.isPending}
               onClick={() => syncMutation.mutate({ yc_only: filterChip === 'yc', stage: filterChip === 'seed_series_a' ? 'seed_series_a' : undefined })}
               className="pill pill-c h-11 flex items-center gap-2 cursor-pointer disabled:opacity-60"
@@ -214,6 +247,41 @@ export default function StartupsPage() {
             </button>
           </div>
         </header>
+
+        {/* High-Response Remote & Startup Boards Strip */}
+        {boardLinks.length > 0 && (
+          <section className="glass p-5 rounded-2xl border border-white/10 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-[#5EEAA8]">
+                  High-Response Job Boards · Higher Reply Rates Than LinkedIn/Indeed
+                </span>
+                <span className="text-xs text-[#A8A59D]">
+                  <strong className="text-[#F3EFE7]">Himalayas</strong> syncs automatically via official API. <strong className="text-[#F3EFE7]">Hiring.cafe, Wellfound &amp; Remote.co</strong> open pre-filtered for your target roles (1-click capture with the JobCopilot extension v3.0).
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {boardLinks.map((bl) => (
+                <a
+                  key={bl.platform}
+                  href={bl.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-white/[0.04] border border-white/10 hover:border-[#8C97FF]/50 hover:bg-white/[0.08] transition flex items-center justify-between gap-2"
+                >
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-semibold text-[#F3EFE7] truncate">{bl.platform}</span>
+                    <span className="font-mono text-[10px] text-[#A8A59D] truncate">
+                      {bl.sync_mode === 'live_api' ? '● Live API Sync' : '↗ Pre-filtered + Extension'}
+                    </span>
+                  </div>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Sync Feedback */}
         {syncBanner && (
@@ -385,6 +453,11 @@ export default function StartupsPage() {
                             <ArrowUpRight className="w-4 h-4 text-[#8C97FF]" />
                           </Link>
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {j.source_platform && (
+                              <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/15 text-[#D8D4CA]">
+                                {j.source_platform}
+                              </span>
+                            )}
                             {meta?.yc_batch && (
                               <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 font-semibold">
                                 {meta.yc_batch}
