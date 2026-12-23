@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from typing import Literal
 from app.services.inbox_processor import process_inbox_source
 from app.db.supabase_client import supabase
+from app.utils.security import safe_read_file
 import uuid
 import os
 
@@ -36,23 +37,26 @@ async def upload_inbox_text(req: UploadInboxRequest, background_tasks: Backgroun
 @router.post("/upload")
 async def upload_inbox_file(background_tasks: BackgroundTasks, file: UploadFile = File(...), source_type: str = Form(...), user_id: str = Depends(get_current_user)):
     source_id = str(uuid.uuid4())
+
+    try:
+        s_type = SourceType(source_type)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid source type")
     
     if source_type == 'video':
         import shutil
         if not shutil.which("ffmpeg"):
             raise HTTPException(status_code=501, detail="Video processing requires ffmpeg which is not installed in the environment.")
+
+    # Enforce 15MB upload size limit (DoS prevention)
+    file_bytes = safe_read_file(file, 15 * 1024 * 1024)
             
     # Save file temporarily using cross-platform temp directory
     import tempfile
-    file_ext = os.path.splitext(file.filename)[1]
+    file_ext = os.path.splitext(file.filename or "")[1]
     file_path = os.path.join(tempfile.gettempdir(), f"{source_id}{file_ext}")
     with open(file_path, "wb") as f:
-        f.write(await file.read())
-        
-    try:
-        s_type = SourceType(source_type)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid source type")
+        f.write(file_bytes)
 
     record = {
         "id": source_id,

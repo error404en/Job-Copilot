@@ -263,6 +263,21 @@ def process_and_store_job(req: ParseRequest, user_id: str, background_tasks: Bac
         print(f"[Pipeline] Rejected invalid job '{parsed_job.role_title}' at '{resolved_url}': {reason}")
         return {"job_id": None, "is_duplicate": False, "is_rejected": True, "rejection_reason": reason}
 
+    # Normalize resolved_url (strip tracking params & trailing slash) for clean deduplication
+    if resolved_url and isinstance(resolved_url, str) and resolved_url.startswith(("http://", "https://")):
+        try:
+            from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+            _p = urlparse(resolved_url)
+            _tracking_keys = {"fbclid", "gclid", "trk", "ref", "gh_src", "source", "src"}
+            _clean_q = [
+                (k, v) for k, v in parse_qsl(_p.query, keep_blank_values=True)
+                if not k.lower().startswith("utm_") and k.lower() not in _tracking_keys
+            ]
+            _clean_path = _p.path.rstrip("/") if _p.path and _p.path != "/" else _p.path
+            resolved_url = urlunparse((_p.scheme, _p.netloc, _clean_path, _p.params, urlencode(_clean_q), ""))
+        except Exception:
+            pass
+
     # 3. Save to DB
     job_insert = {
         "source": req.source,
@@ -333,10 +348,17 @@ def process_and_store_job(req: ParseRequest, user_id: str, background_tasks: Bac
 
             if existing_id:
                 if not skip_analysis:
-                    if background_tasks is not None:
-                        background_tasks.add_task(_run_analysis, existing_id, user_id, parsed_job, req.raw_jd, req.use_groq)
-                    else:
-                        _run_analysis(existing_id, user_id, parsed_job, req.raw_jd, req.use_groq)
+                    has_analysis = False
+                    try:
+                        ex_an = supabase.table("job_analyses").select("id").eq("job_id", existing_id).eq("user_id", user_id).limit(1).execute()
+                        has_analysis = bool(ex_an.data)
+                    except Exception:
+                        pass
+                    if not has_analysis:
+                        if background_tasks is not None:
+                            background_tasks.add_task(_run_analysis, existing_id, user_id, parsed_job, req.raw_jd, req.use_groq)
+                        else:
+                            _run_analysis(existing_id, user_id, parsed_job, req.raw_jd, req.use_groq)
                 return {"job_id": existing_id, "is_duplicate": True}
             return {"job_id": None, "is_duplicate": True}
         raise HTTPException(status_code=400, detail=f"Failed to insert job: {err_str}")

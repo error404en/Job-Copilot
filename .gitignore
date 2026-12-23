@@ -4,6 +4,7 @@
 **/.env
 **/.env.*
 **/*.env
+!**/.env.example
 
 # ========================
 
@@ -193,3 +194,12 @@ scratch/
 /extracted_boards/
 /unpacked_redesign.html
 /JobCopilot Redesign.html
+
+# ========================
+# QA & Security Audit Reports (internal only)
+# ========================
+PRE_LAUNCH_QA_REPORT.md
+docs/PRE_LAUNCH_QA_REPORT.md
+JobCopilot_Pre_Launch_QA_Report.docx
+*_QA_REPORT.md
+*_QA_Report.docx

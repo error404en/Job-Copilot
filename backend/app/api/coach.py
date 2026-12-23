@@ -25,7 +25,7 @@ def ask_coach(req: CoachAskRequest, user_id: str = Depends(get_current_user)):
     # 1. Fetch job details
     job = None
     try:
-        res = supabase.table("jobs").select("*").eq("id", job_id).execute()
+        res = supabase.table("jobs").select("*").eq("id", job_id).eq("user_id", user_id).execute()
         if res.data:
             job = res.data[0]
     except Exception as e:

@@ -1,10 +1,13 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Literal
 import asyncio
 from datetime import datetime, timezone
 from app.db.supabase_client import supabase
 from app.middleware.auth import get_current_user
+from app.utils.security import validate_uuid
+
+ApplicationStatus = Literal["saved", "applied", "assessment", "interview", "offer", "rejected"]
 
 router = APIRouter()
 
@@ -15,12 +18,12 @@ class ApplicationCreateRequest(BaseModel):
     location: Optional[str] = None
     salary: Optional[str] = None
     url: Optional[str] = None
-    status: str = "applied" # 'saved', 'applied', 'interview', 'offer', 'rejected'
+    status: ApplicationStatus = "applied"
     notes: Optional[str] = None
     applied_at: Optional[str] = None
 
 class ApplicationUpdateRequest(BaseModel):
-    status: Optional[str] = None
+    status: Optional[ApplicationStatus] = None
     notes: Optional[str] = None
     applied_at: Optional[str] = None
 
@@ -72,6 +75,7 @@ def create_or_track_application(req: ApplicationCreateRequest, user_id: str = De
         target_job_id = job_res.data[0]["id"]
     # 1. Check if the job actually belongs to the user
     if target_job_id:
+        validate_uuid(target_job_id, "job_id")
         job_check = supabase.table("jobs").select("id").eq("id", target_job_id).eq("user_id", user_id).execute()
         if not job_check.data:
             raise HTTPException(status_code=404, detail="Job not found or does not belong to user.")
@@ -110,6 +114,7 @@ def update_application(application_id: str, req: ApplicationUpdateRequest, user_
     """
     Update status, notes, or date for a tracked application.
     """
+    validate_uuid(application_id, "application_id")
     update_data = {}
     if req.status is not None:
         update_data["status"] = req.status
@@ -133,6 +138,7 @@ def delete_application(application_id: str, user_id: str = Depends(get_current_u
     """
     Remove an application from tracking.
     """
+    validate_uuid(application_id, "application_id")
     supabase.table("applications").delete().eq("id", application_id).eq("user_id", user_id).execute()
     return {"status": "deleted", "id": application_id}
 

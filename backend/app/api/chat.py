@@ -114,8 +114,28 @@ def create_thread(req: CreateThreadRequest, user_id: str = Depends(get_current_u
     return fallback_thread
 
 
+def _verify_thread_ownership(thread_id: str, user_id: str) -> bool:
+    """
+    Verifies that thread_id belongs to user_id in Supabase or in-memory session storage.
+    Returns True if owned by user_id, False otherwise.
+    """
+    try:
+        res = supabase.table("chat_threads").select("id").eq("id", thread_id).eq("user_id", user_id).execute()
+        if res.data:
+            return True
+    except Exception as e:
+        print(f"[Chat] Warning checking thread ownership in DB: {e}")
+    session_t = session_threads.get(thread_id)
+    if session_t and session_t.get("user_id") == user_id:
+        return True
+    return False
+
+
 @router.get("/threads/{thread_id}/messages", response_model=List[ChatMessage])
 def get_thread_messages(thread_id: str, user_id: str = Depends(get_current_user)):
+    if not _verify_thread_ownership(thread_id, user_id):
+        raise HTTPException(status_code=404, detail="Thread not found")
+
     messages = []
     # 1. Fetch from database first with automatic retry
     for attempt in range(2):
@@ -160,8 +180,15 @@ def send_message(
                 time.sleep(0.2)
                 
         if not thread:
+            # Guard against posting into another user's in-memory session thread
+            existing_session = session_threads.get(thread_id)
+            if existing_session and existing_session.get("user_id") != user_id:
+                raise HTTPException(status_code=404, detail="Thread not found")
             # Ensure thread is recorded in DB to satisfy foreign keys
             try:
+                other_res = supabase.table("chat_threads").select("id, user_id").eq("id", thread_id).limit(1).execute()
+                if other_res.data and other_res.data[0].get("user_id") != user_id:
+                    raise HTTPException(status_code=404, detail="Thread not found")
                 ins = supabase.table("chat_threads").insert({
                     "id": thread_id,
                     "user_id": user_id,
@@ -170,16 +197,21 @@ def send_message(
                 }).execute()
                 if ins.data:
                     thread = ins.data[0]
+            except HTTPException:
+                raise
             except Exception as e:
                 print(f"[Chat] Note on thread DB auto-creation: {e}")
 
         if not thread:
-            thread = session_threads.get(thread_id, {
-                "id": thread_id,
-                "user_id": user_id,
-                "title": "New Conversation",
-                "job_id": None
-            })
+            if existing_session and existing_session.get("user_id") == user_id:
+                thread = existing_session
+            else:
+                thread = {
+                    "id": thread_id,
+                    "user_id": user_id,
+                    "title": "New Conversation",
+                    "job_id": None
+                }
 
         # 2. Process Attachment(s) if present
         attachment_text = ""
@@ -420,9 +452,11 @@ def send_message(
             }
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Chat error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="An error occurred while processing your message.")
 
 
 @router.patch("/threads/{thread_id}", response_model=ChatThread)
@@ -442,18 +476,12 @@ def rename_thread(thread_id: str, req: RenameThreadRequest, user_id: str = Depen
     except Exception as e:
         print(f"[Chat] Warning renaming thread in DB: {e}")
         
-    if not updated and thread_id in session_threads:
+    if not updated and thread_id in session_threads and session_threads[thread_id].get("user_id") == user_id:
         session_threads[thread_id]["title"] = clean_title
         updated = session_threads[thread_id]
         
     if not updated:
-        return {
-            "id": thread_id,
-            "title": clean_title,
-            "job_id": None,
-            "created_at": datetime.utcnow().isoformat(),
-            "messages": []
-        }
+        raise HTTPException(status_code=404, detail="Thread not found")
     return updated
 
 
@@ -462,12 +490,15 @@ def delete_thread(thread_id: str, user_id: str = Depends(get_current_user)):
     """
     Deletes a conversation thread and all its associated messages.
     """
+    if not _verify_thread_ownership(thread_id, user_id):
+        raise HTTPException(status_code=404, detail="Thread not found")
+
     try:
         supabase.table("chat_messages").delete().eq("thread_id", thread_id).execute()
         supabase.table("chat_threads").delete().eq("id", thread_id).eq("user_id", user_id).execute()
     except Exception as e:
         print(f"[Chat] Warning deleting from DB: {e}")
-    if thread_id in session_threads:
+    if thread_id in session_threads and session_threads[thread_id].get("user_id") == user_id:
         del session_threads[thread_id]
     if thread_id in session_messages:
         del session_messages[thread_id]

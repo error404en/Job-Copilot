@@ -9,7 +9,9 @@ from datetime import datetime
 from app.db.supabase_client import supabase
 from app.services.llm_client import parse_resume_with_llm
 from app.middleware.auth import get_current_user
-from app.utils.security import safe_read_file, validate_pdf_content, sanitize_filename
+import os
+import re
+from app.utils.security import safe_read_file, validate_pdf_content, sanitize_filename, validate_uuid
 from app.middleware.rate_limit import limiter
 
 router = APIRouter()
@@ -86,117 +88,28 @@ def extract_resume_intelligence(resume: dict, all_resumes: list, match_counts: d
         if extra.lower() in combined and extra not in detected_skills:
             detected_skills.append(extra)
 
-    # 3. Dynamic Projects tailored to this resume's specialization
+    # 3. Dynamic Projects extracted strictly from this user's resume text (no hardcoded repos)
     parsed_projects = []
-    if "sales" in title or "sales" in summary:
-        parsed_projects = [
-            {
-                "name": "Technical Solution Demonstrations",
-                "line": "Designed end-to-end client demonstrations for AI pipelines, explaining system architecture and quantifiable ROI.",
-                "url": "https://github.com/error404en"
-            },
-            {
-                "name": "ATS Integration Architecture",
-                "line": "Authored technical specifications and API bridge workflows for enterprise Greenhouse, Lever, and Workday systems.",
-                "url": "https://github.com/error404en/Job-Copilot"
-            },
-            {
-                "name": "Customer Discovery Prototypes",
-                "line": "Built rapid proof-of-concept prototypes translating customer workflow requirements into verified technical delivery.",
-                "url": "https://github.com/error404en/LitLensAI"
-            }
-        ]
-    elif "full stack" in title or "full-stack" in title or t_type == "fullstack" or "ui" in title:
-        parsed_projects = [
-            {
-                "name": "JobCopilot Platform",
-                "line": "Full-stack application with Next.js, React, TypeScript, FastAPI backend, Supabase Postgres, and live Vercel deployment.",
-                "url": "https://github.com/error404en/Job-Copilot"
-            },
-            {
-                "name": "LitLens AI Academic Portal",
-                "line": "Interactive RAG platform with custom UI, inline citation grounding, hybrid RetrievalCache (<50ms), and Inngest background workers.",
-                "url": "https://github.com/error404en/LitLensAI"
-            },
-            {
-                "name": "Story-SLM Generative Studio",
-                "line": "Full-stack generative studio with Next.js dynamic theme engine, real-time D3.js token visualizer, and FastAPI inference service.",
-                "url": "https://github.com/error404en/SLM-Creative-Story-"
-            }
-        ]
-    elif "distributed" in title or "cloud" in title:
-        parsed_projects = [
-            {
-                "name": "JobCopilot Requisition Engine",
-                "line": "High-throughput asynchronous scraping fleet, multi-provider LLM fallback chain, and PostgreSQL job ingestion pipelines.",
-                "url": "https://github.com/error404en/Job-Copilot"
-            },
-            {
-                "name": "Distributed Document RAG Microservices",
-                "line": "Multi-node vector search architecture over 300+ technical documents with PyMuPDF/OCR ingestion and sub-100ms latency.",
-                "url": "https://github.com/error404en"
-            },
-            {
-                "name": "Two-Tier Retrieval Cache Layer",
-                "line": "Engineered Redis and memory caching layer reducing repeat model inference and vector lookups by 72%.",
-                "url": "https://github.com/error404en/LitLensAI"
-            }
-        ]
-    elif "backend" in title or t_type == "backend":
-        parsed_projects = [
-            {
-                "name": "Enterprise Document RAG Pipeline",
-                "line": "FastAPI microservices over 300+ technical documents with PyMuPDF/OCR ingestion and <150ms vector search latency.",
-                "url": "https://github.com/error404en"
-            },
-            {
-                "name": "JobCopilot Requisition Engine",
-                "line": "Multi-tier ATS scraping fleet, 6-model LLM fallback chain, and asynchronous PostgreSQL job ingestion pipelines.",
-                "url": "https://github.com/error404en/Job-Copilot"
-            },
-            {
-                "name": "LitLens Cache Architecture",
-                "line": "Engineered two-layer RetrievalCache and PromptCache architecture cutting repeat query latency to under 50ms.",
-                "url": "https://github.com/error404en/LitLensAI"
-            }
-        ]
-    elif "applied ai" in title or "specialist" in title:
-        parsed_projects = [
-            {
-                "name": "Story-SLM Evaluation & Benchmarking",
-                "line": "Compact language model evaluation harness measuring retrieval recall, token latency, and perplexity across datasets.",
-                "url": "https://github.com/error404en/SLM-Creative-Story-"
-            },
-            {
-                "name": "LitLens AI Citation Grounding",
-                "line": "Engineered 1000-char semantic chunking with Qdrant vector retrieval and two-pass hallucination safeguards.",
-                "url": "https://github.com/error404en/LitLensAI"
-            },
-            {
-                "name": "EchoSight 2.0 Multimodal Assistant",
-                "line": "Sub-2s vision assistant combining Llama 4 Scout Vision, Groq Whisper, and offline float16 YOLOv8n object detection.",
-                "url": "https://github.com/error404en/echosight2.0"
-            }
-        ]
-    else:
-        # Default AI Engineer / SDE focus
-        parsed_projects = [
-            {
-                "name": "Story-SLM Transformer",
-                "line": "Trained a 29M-parameter GPT transformer from scratch in PyTorch with custom BPE tokenizer on TinyStories dataset.",
-                "url": "https://github.com/error404en/SLM-Creative-Story-"
-            },
-            {
-                "name": "EchoSight 2.0 Multimodal Assistant",
-                "line": "Sub-2s vision assistant combining Llama 4 Scout Vision, Groq Whisper, and offline float16 YOLOv8n object detection.",
-                "url": "https://github.com/error404en/echosight2.0"
-            },
-            {
-                "name": "LitLens AI Citation Grounding",
-                "line": "Engineered 1000-char semantic chunking with Qdrant vector retrieval and two-pass hallucination safeguards.",
-                "url": "https://github.com/error404en/LitLensAI"
-            }
-        ]
+    raw_content_full = resume.get("raw_content") or ""
+    seen_urls = set()
+    for line in raw_content_full.splitlines():
+        gh_matches = re.findall(r'https?://github\.com/[\w.\-]+/[\w.\-]+', line)
+        for gh_url in gh_matches:
+            clean_url = gh_url.rstrip(".,;:)")
+            if clean_url in seen_urls:
+                continue
+            seen_urls.add(clean_url)
+            repo_name = clean_url.rstrip("/").split("/")[-1].replace("-", " ").replace("_", " ").strip()
+            desc_line = line.replace(gh_url, "").strip(" |-•:–—")[:180]
+            parsed_projects.append({
+                "name": repo_name or "Project",
+                "line": desc_line or f"Referenced repository in {resume.get('title') or 'resume'}.",
+                "url": clean_url,
+            })
+            if len(parsed_projects) >= 5:
+                break
+        if len(parsed_projects) >= 5:
+            break
 
     # 4. Compute unique differentiators relative to other resumes in the same track
     same_track_resumes = [r for r in all_resumes if r.get("id") != resume.get("id") and r.get("target_type") == resume.get("target_type")]
@@ -244,17 +157,23 @@ def list_resumes(user_id: str = Depends(get_current_user)):
 @router.post("/upload")
 @limiter.limit("10/minute")
 def upload_resume(request: Request, file: UploadFile = File(...), user_id: str = Depends(get_current_user)):
-    if not file.filename.endswith('.pdf'):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported")
+    filename = (file.filename or "").strip()
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ('.pdf', '.docx'):
+        raise HTTPException(status_code=400, detail="Only PDF and DOCX files are supported")
     
     # Read file content safely (max 5MB)
     content = safe_read_file(file, 5 * 1024 * 1024)
     
-    # Validate PDF magic bytes
-    validate_pdf_content(content)
+    # Validate magic bytes by file type
+    if ext == '.pdf':
+        validate_pdf_content(content)
+    elif ext == '.docx':
+        if not content.startswith(b'PK'):
+            raise HTTPException(status_code=400, detail="Invalid DOCX file format.")
     
     # Sanitize filename
-    safe_filename = sanitize_filename(file.filename)
+    safe_filename = sanitize_filename(filename)
     
     # Calculate SHA-256 hash of the content
     file_hash = hashlib.sha256(content).hexdigest()
@@ -284,42 +203,57 @@ def upload_resume(request: Request, file: UploadFile = File(...), user_id: str =
             detail=f"Duplicate resume detected. A file named '{safe_filename}' was already uploaded as '{existing_title}'."
         )
     
-    # Extract text — try PyPDF2 first, fall back to PyMuPDF for complex PDFs
+    # Extract text from PDF or DOCX
     raw_text = ""
     MAX_PAGES = 15
-    try:
+    if ext == '.docx':
         try:
-            import pypdf
-            pdf_reader = pypdf.PdfReader(io.BytesIO(content))
-        except ImportError:
-            pdf_reader = PyPDF2.PdfReader(io.BytesIO(content))
-        for i, page in enumerate(pdf_reader.pages):
-            if i >= MAX_PAGES:
-                break
-            raw_text += (page.extract_text() or "") + "\n"
-    except Exception:
-        pass
-
-    if not raw_text.strip():
-        # Fallback: PyMuPDF handles scanned/complex PDFs better
+            from docx import Document as DocxDocument
+            doc = DocxDocument(io.BytesIO(content))
+            parts = [p.text for p in doc.paragraphs if p.text and p.text.strip()]
+            for table in doc.tables:
+                for row in table.rows:
+                    row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text and cell.text.strip())
+                    if row_text:
+                        parts.append(row_text)
+            raw_text = "\n".join(parts)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse DOCX: {str(e)}")
+    else:
         try:
             try:
-                import pymupdf
+                import pypdf
+                pdf_reader = pypdf.PdfReader(io.BytesIO(content))
             except ImportError:
-                import fitz as pymupdf
-            with pymupdf.open(stream=content, filetype="pdf") as doc:
-                for i, page in enumerate(doc):
-                    if i >= MAX_PAGES:
-                        break
-                    raw_text += page.get_text() + "\n"
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {str(e)}")
+                import PyPDF2
+                pdf_reader = PyPDF2.PdfReader(io.BytesIO(content))
+            for i, page in enumerate(pdf_reader.pages):
+                if i >= MAX_PAGES:
+                    break
+                raw_text += (page.extract_text() or "") + "\n"
+        except Exception:
+            pass
+
+        if not raw_text.strip():
+            # Fallback: PyMuPDF handles scanned/complex PDFs better
+            try:
+                try:
+                    import pymupdf
+                except ImportError:
+                    import fitz as pymupdf
+                with pymupdf.open(stream=content, filetype="pdf") as doc:
+                    for i, page in enumerate(doc):
+                        if i >= MAX_PAGES:
+                            break
+                        raw_text += page.get_text() + "\n"
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {str(e)}")
 
     import gc
     gc.collect()
         
     if not raw_text.strip():
-        raise HTTPException(status_code=400, detail="PDF appears to be empty or image-based (no extractable text found).")
+        raise HTTPException(status_code=400, detail="Resume appears to be empty or image-based (no extractable text found).")
         
     # Send to LLM to extract structured data
     try:
@@ -361,6 +295,7 @@ def upload_resume(request: Request, file: UploadFile = File(...), user_id: str =
 
 @router.delete("/{resume_id}")
 def delete_resume(resume_id: str, user_id: str = Depends(get_current_user)):
+    validate_uuid(resume_id, "resume_id")
     # 1. Verify ownership before doing anything
     verify = supabase.table("resume_versions").select("id").eq("id", resume_id).eq("user_id", user_id).execute()
     if not verify.data:
@@ -392,6 +327,7 @@ def check_resume_links_endpoint(resume_id: str, user_id: str = Depends(get_curre
     Extracts all URLs from the resume's raw_content and checks them concurrently.
     Returns broken links with error details for display in the Resumes page.
     """
+    validate_uuid(resume_id, "resume_id")
     from app.services.link_checker import check_resume_links
 
     res = supabase.table("resume_versions").select("raw_content, skills_summary").eq("id", resume_id).eq("user_id", user_id).execute()

@@ -256,15 +256,44 @@ def parse_job_description_deterministic(raw_text: str) -> ParsedJob:
             except Exception:
                 pass
 
+    # 9. INR Compensation & Deadline Extraction
+    pay_min = None
+    pay_max = None
+    pay_confidence = "unknown"
+    rs_range = re.search(r'(?:rs\.?|inr|₹)\s*([\d,]+)\s*(?:-|to|–|—)\s*(?:rs\.?|inr|₹)?\s*([\d,]+)', raw_clean, re.I)
+    lpa_range = re.search(r'\b(\d{1,3}(?:\.\d+)?)\s*(?:-|to|–|—)\s*(\d{1,3}(?:\.\d+)?)\s*(?:lpa|lakhs?\s*(?:per\s*annum|p\.?a\.?)?)\b', raw_clean, re.I)
+    if rs_range:
+        try:
+            v1 = int(rs_range.group(1).replace(",", ""))
+            v2 = int(rs_range.group(2).replace(",", ""))
+            if v1 >= 10000 and v2 >= v1:
+                pay_min, pay_max, pay_confidence = v1, v2, "explicit"
+        except Exception:
+            pass
+    elif lpa_range:
+        try:
+            v1 = int(float(lpa_range.group(1)) * 100000)
+            v2 = int(float(lpa_range.group(2)) * 100000)
+            if v1 >= 100000 and v2 >= v1:
+                pay_min, pay_max, pay_confidence = v1, v2, "explicit"
+        except Exception:
+            pass
+
+    deadline_date = None
+    dl_match = re.search(r'(?:apply\s+by|deadline|last\s+date(?:\s+to\s+apply)?)[:\s]+(\d{4}-\d{2}-\d{2})', raw_clean, re.I)
+    if dl_match:
+        deadline_date = dl_match.group(1)
+
     return ParsedJob(
         company=company,
         role_title=role_title,
         location=location or ("Remote" if remote_type == "remote" else "India"),
         remote_type=remote_type,
-        pay_min=None,
-        pay_max=None,
+        pay_min=pay_min,
+        pay_max=pay_max,
         pay_currency="INR",
-        pay_confidence="unknown",
+        pay_confidence=pay_confidence,
+        deadline_date=deadline_date,
         posting_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         seniority_required=seniority,
         min_years_experience=min_years_experience,

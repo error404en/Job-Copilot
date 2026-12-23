@@ -75,9 +75,10 @@ def extract_identity_from_resume_text(raw_text: str) -> dict:
         url = gh_match.group(0).strip()
         extracted["github_url"] = url if url.startswith("http") else f"https://{url}"
 
-    # 5. Portfolio / Personal URL (excluding linkedin/github/mailto)
-    all_urls = re.findall(r'https?://[a-zA-Z0-9.\-_/~]+', raw_text)
+    # 5. Portfolio / Personal URL (excluding linkedin/github/mailto; preserve query params, fragments & ports)
+    all_urls = re.findall(r'https?://[^\s<>"\')]+', raw_text)
     for u in all_urls:
+        u = u.rstrip(".,;:")
         u_low = u.lower()
         if not any(skip in u_low for skip in ("linkedin.com", "github.com", "google.com", "leetcode.com", "hackerrank.com", "codeforces.com")):
             extracted["portfolio_url"] = u
@@ -198,5 +199,40 @@ def sync_profile_from_resume_endpoint(user_id: str = Depends(get_current_user)):
         if res.data:
             return res.data[0]
     return {**profile, **updates}
+
+
+@router.delete("/account")
+def delete_user_account(user_id: str = Depends(get_current_user)):
+    """
+    Purges all personal data owned by the authenticated user across Supabase tables.
+    Each deletion is strictly scoped to user_id and runs in foreign-key-safe order.
+    """
+    tables_in_order = [
+        "applications",
+        "application_drafts",
+        "job_analyses",
+        "jobs",
+        "chat_messages",
+        "chat_threads",
+        "inbox_opportunities",
+        "inbox_sources",
+        "resume_versions",
+        "user_profile",
+    ]
+    deleted_tables = []
+    errors = {}
+    for tbl in tables_in_order:
+        try:
+            supabase.table(tbl).delete().eq("user_id", user_id).execute()
+            deleted_tables.append(tbl)
+        except Exception as e:
+            errors[tbl] = str(e)
+
+    return {
+        "status": "deleted",
+        "user_id": user_id,
+        "deleted_tables": deleted_tables,
+        "warnings": errors if errors else None,
+    }
 
 

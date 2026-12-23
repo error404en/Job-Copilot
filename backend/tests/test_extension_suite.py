@@ -111,8 +111,8 @@ def test_candidate_extended_meta_extraction():
     assert meta["grad_year"] == "2027"
     assert meta["gpa"] == "8.5"
     assert "1400000" in meta["expected_salary"] or "14,00,000" in meta["expected_salary"]
-    assert meta["authorized_to_work"] == "Yes"
-    assert meta["requires_sponsorship"] == "No"
+    assert meta["authorized_to_work"] == ""
+    assert meta["requires_sponsorship"] == ""
 
 
 def test_zip_package_integrity():

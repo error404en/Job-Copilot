@@ -40,6 +40,7 @@ async function getAuthSession() {
     try {
       const results = await chrome.scripting.executeScript({
         target: { tabId: cloudTab.id },
+        world: "MAIN",
         func: async () => {
           if (window.Clerk && window.Clerk.session) {
             return await window.Clerk.session.getToken();
@@ -66,6 +67,7 @@ async function getAuthSession() {
     try {
       const results = await chrome.scripting.executeScript({
         target: { tabId: localTab.id },
+        world: "MAIN",
         func: async () => {
           if (window.Clerk && window.Clerk.session) {
             return await window.Clerk.session.getToken();

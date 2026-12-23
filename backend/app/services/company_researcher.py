@@ -459,6 +459,11 @@ Extract and synthesize:
                 print(f"[Research] Groq LLM failed for {company_name} ({groq_err}). Using startup intelligence profile.")
                 result = _get_startup_fallback_intelligence(company_name)
 
+        # Ensure critical structural fields are never None or empty
+        if not result.get("compensation_levels"):
+            fallback_intel = _get_startup_fallback_intelligence(company_name)
+            result["compensation_levels"] = fallback_intel.get("compensation_levels") or []
+
         _RESEARCH_CACHE[norm_name] = (time.time(), result)
         return result
 

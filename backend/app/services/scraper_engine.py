@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 
 import requests
 from bs4 import BeautifulSoup
-from app.utils.security import validate_safe_url
+from app.utils.security import validate_safe_url, safe_http_get
 
 logger = logging.getLogger(__name__)
 
@@ -524,7 +524,7 @@ def scrape_job_posting_url(url: str) -> ScrapedJobResult:
     fast_text = ""
     soup = None
     try:
-        with requests.get(resolved_url, headers=_BROWSER_HEADERS, timeout=8) as resp:
+        with safe_http_get(resolved_url, headers=_BROWSER_HEADERS, timeout=8) as resp:
             if resp.status_code == 200 and resp.content:
                 soup = BeautifulSoup(resp.content, "html.parser")
 

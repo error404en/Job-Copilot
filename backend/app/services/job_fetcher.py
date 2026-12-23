@@ -734,24 +734,36 @@ def resolve_redirects_and_detect_promo(url: str) -> dict:
     visited = set()
 
     try:
+        from urllib.parse import urljoin
         # Special handling for lnkd.in interstitial redirect page
         if "lnkd.in" in current_url:
             validate_safe_url(current_url)
-            res = requests.get(current_url, headers=headers, timeout=8)
-            soup = BeautifulSoup(res.text, "html.parser")
-            for a in soup.find_all("a", href=True):
-                href = a["href"]
-                if "linkedin.com/help" not in href and href.startswith("http"):
-                    current_url = href
-                    break
+            res = requests.get(current_url, headers=headers, timeout=8, allow_redirects=False)
+            if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("Location"):
+                current_url = urljoin(current_url, res.headers["Location"])
+            else:
+                soup = BeautifulSoup(res.text, "html.parser")
+                for a in soup.find_all("a", href=True):
+                    href = a["href"]
+                    if "linkedin.com/help" not in href and href.startswith("http"):
+                        current_url = href
+                        break
 
-        # Follow any remaining redirects (e.g. tinyurl, bit.ly)
+        # Follow any remaining redirects manually (e.g. tinyurl, bit.ly), validating every hop against SSRF
         for _ in range(5):
             if current_url in visited:
                 break
             visited.add(current_url)
             validate_safe_url(current_url)
-            r = requests.get(current_url, headers=headers, allow_redirects=True, timeout=8)
+            r = requests.get(current_url, headers=headers, allow_redirects=False, timeout=8)
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                next_url = urljoin(current_url, r.headers["Location"])
+                try:
+                    r.close()
+                except Exception:
+                    pass
+                current_url = next_url
+                continue
             if isinstance(getattr(r, "url", None), str) and r.url and r.url != current_url:
                 current_url = r.url
             break

@@ -10,7 +10,7 @@ import json
 import re
 import requests
 from bs4 import BeautifulSoup
-from app.utils.security import validate_safe_url, safe_read_file, validate_image_content
+from app.utils.security import validate_safe_url, safe_read_file, validate_image_content, sanitize_filename, validate_uuid
 from app.middleware.rate_limit import limiter
 from app.db.supabase_client import supabase
 from app.services.jd_parser import parse_job_description
@@ -40,7 +40,7 @@ from app.services.company_cooldown_policy import (
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-from app.services.job_pipeline import ParseRequest, process_and_store_job
+from app.services.job_pipeline import ParseRequest, process_and_store_job, _run_analysis
 
 class FetchAtsRequest(BaseModel):
     company_tokens: List[str]
@@ -643,17 +643,15 @@ class BookmarkRequest(BaseModel):
 @router.patch("/{job_id}/bookmark")
 @router.post("/{job_id}/bookmark")
 def toggle_job_bookmark(job_id: str, req: BookmarkRequest, user_id: str = Depends(get_current_user)):
-    # First attempt update scoped to user_id, claiming if necessary
-    res = supabase.table("jobs").update({"is_bookmarked": req.is_bookmarked, "user_id": user_id}).eq("id", job_id).execute()
-    if not res.data:
-        # Fallback to direct job_id update
-        res = supabase.table("jobs").update({"is_bookmarked": req.is_bookmarked}).eq("id", job_id).execute()
+    validate_uuid(job_id, "job_id")
+    res = supabase.table("jobs").update({"is_bookmarked": req.is_bookmarked}).eq("id", job_id).eq("user_id", user_id).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="Job not found")
     return {"status": "ok", "job_id": job_id, "is_bookmarked": req.is_bookmarked}
 
 @router.get("/{job_id}/apply-link-info")
 def get_apply_link_info(job_id: str, user_id: str = Depends(get_current_user)):
+    validate_uuid(job_id, "job_id")
     res = supabase.table("jobs").select("*").eq("id", job_id).eq("user_id", user_id).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -679,6 +677,7 @@ def get_apply_link_info(job_id: str, user_id: str = Depends(get_current_user)):
 
 @router.post("/{job_id}/resolve-direct-url")
 def resolve_job_direct_url(job_id: str, user_id: str = Depends(get_current_user)):
+    validate_uuid(job_id, "job_id")
     res = supabase.table("jobs").select("*").eq("id", job_id).eq("user_id", user_id).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -710,6 +709,7 @@ def resolve_job_direct_url(job_id: str, user_id: str = Depends(get_current_user)
 
 @router.get("/{job_id}/cooldown-check")
 def check_job_cooldown(job_id: str, user_id: str = Depends(get_current_user)):
+    validate_uuid(job_id, "job_id")
     res = supabase.table("jobs").select("id, company, role_title").eq("id", job_id).eq("user_id", user_id).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -717,7 +717,8 @@ def check_job_cooldown(job_id: str, user_id: str = Depends(get_current_user)):
     return check_user_cooldown_status(user_id, job.get("company") or "")
 
 @router.get("/{id}")
-def get_job(id: str, user_id: str = Depends(get_current_user)):
+def get_job(id: str, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
+    validate_uuid(id, "job_id")
     # Fetch job joined with analyses and drafts
     res = supabase.table("jobs").select("*, job_analyses(*, resume_versions(title)), application_drafts(*)").eq("id", id).eq("user_id", user_id).execute()
     if not res.data:
@@ -730,6 +731,24 @@ def get_job(id: str, user_id: str = Depends(get_current_user)):
         if analysis.get("resume_versions"):
             analysis["recommended_resume_title"] = analysis["resume_versions"].get("title")
             del analysis["resume_versions"]
+    elif job.get("raw_jd") and job.get("analysis_status") not in ("processing", "completed"):
+        # Lazy scoring for bulk-synced (skip_analysis=True) jobs on first open
+        try:
+            supabase.table("jobs").update({"analysis_status": "processing"}).eq("id", id).eq("user_id", user_id).execute()
+            parsed_for_score = ParsedJob(
+                company=job.get("company") or "",
+                role_title=job.get("role_title") or "",
+                location=job.get("location") or "India",
+                remote_type=job.get("remote_type") or "unclear",
+                seniority_required=job.get("seniority_required") or "0-2yr",
+                required_skills=job.get("required_skills") or [],
+                nice_to_have_skills=job.get("nice_to_have_skills") or [],
+                raw_jd=job.get("raw_jd") or "",
+            )
+            background_tasks.add_task(_run_analysis, id, user_id, parsed_for_score, job.get("raw_jd") or "", False)
+            job["analysis_status"] = "processing"
+        except Exception as lazy_err:
+            logger.warning("Failed to queue lazy scoring for job %s: %s", id, lazy_err)
             
     # Sort drafts so newest is first
     if job.get("application_drafts"):
@@ -1193,6 +1212,7 @@ def create_application_draft(request: Request, job_id: str, req: DraftRequest, u
     # 5. Save Draft
     draft_insert = {
         "job_id": job_id,
+        "user_id": user_id,
         "resume_version_id": resume_id,
         "cover_letter_text": draft_text
     }
@@ -1208,6 +1228,7 @@ class TailorRequest(BaseModel):
 @router.post("/{job_id}/tailor/resume")
 @limiter.limit("60/minute")
 def generate_tailored_bullets_endpoint(request: Request, job_id: str, req: TailorRequest, user_id: str = Depends(get_current_user)):
+    validate_uuid(job_id, "job_id")
     # 1. Fetch Job and Analysis
     job_res = supabase.table("jobs").select("*, job_analyses(*)").eq("id", job_id).eq("user_id", user_id).execute()
     if not job_res.data:
@@ -1256,6 +1277,7 @@ def generate_tailored_bullets_endpoint(request: Request, job_id: str, req: Tailo
 @router.post("/{job_id}/tailor/cover-letter")
 @limiter.limit("60/minute")
 def generate_tailored_cover_letter_endpoint(request: Request, job_id: str, req: TailorRequest, user_id: str = Depends(get_current_user)):
+    validate_uuid(job_id, "job_id")
     # 1. Fetch Job and Analysis
     job_res = supabase.table("jobs").select("*, job_analyses(*)").eq("id", job_id).eq("user_id", user_id).execute()
     if not job_res.data:
@@ -1312,6 +1334,7 @@ def download_tailored_docx(request: Request, job_id: str, req: TailorRequest, us
     5. Generate .docx binary from the tailored JSON
     6. Stream .docx file to frontend as an attachment
     """
+    validate_uuid(job_id, "job_id")
     # 1. Fetch Job and Analysis
     job_res = supabase.table("jobs").select("*, job_analyses(*)").eq("id", job_id).eq("user_id", user_id).execute()
     if not job_res.data:
@@ -1389,10 +1412,10 @@ def download_tailored_docx(request: Request, job_id: str, req: TailorRequest, us
         print(f"[download_tailored_docx] DOCX generation failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to build .docx file.")
 
-    # 7. Stream file to frontend
-    company_name = job_data.get("company", "Company").replace(" ", "_")
-    role_name = job_data.get("role_title", "Role").replace(" ", "_")
-    filename = f"Resume_{company_name}_{role_name}.docx"
+    # 7. Stream file to frontend (ASCII/latin-1 safe filename)
+    company_name = (job_data.get("company") or "Company").replace(" ", "_")
+    role_name = (job_data.get("role_title") or "Role").replace(" ", "_")
+    filename = sanitize_filename(f"Resume_{company_name}_{role_name}.docx")
 
     return StreamingResponse(
         io.BytesIO(docx_bytes),
@@ -1408,6 +1431,7 @@ class JobUpdateRequest(BaseModel):
 
 @router.patch("/{job_id}")
 def update_job(job_id: str, req: JobUpdateRequest, user_id: str = Depends(get_current_user)):
+    validate_uuid(job_id, "job_id")
     update_data = {}
     # Check explicitly if it was set in the request, allowing None for deadline to clear it
     if "deadline" in req.model_dump(exclude_unset=True):

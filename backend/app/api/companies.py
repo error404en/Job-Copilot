@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from typing import Optional, List, Dict, Any
-from app.middleware.auth import get_current_user, get_current_user_optional
+from app.middleware.auth import get_current_user
 from app.db.supabase_client import supabase
 from app.api.profile import get_or_create_user_profile
 from app.models.job import ParsedJob
@@ -209,19 +209,18 @@ CURATED_COMPANIES = [
 ]
 
 @router.get("/scoreboard")
-def get_company_ats_scoreboard(user_id: Optional[str] = Depends(get_current_user_optional)):
+def get_company_ats_scoreboard(user_id: str = Depends(get_current_user)):
     """
     Computes an executive ATS Scoreboard across all curated enterprise tech employers.
     Evaluates role match, CTC floor alignment (₹600,000 INR base threshold),
     and hiring recency based on candidate resume and profile.
     """
-    effective_user_id = user_id or "user_3JAc1CetYlxL6He1C2hgocU9p76"
-    profile = get_or_create_user_profile(effective_user_id)
+    profile = get_or_create_user_profile(user_id)
     
     # Fetch primary resume content
     resume_summary = "Software Engineer with expertise in Python, SQL, FastAPI, PostgreSQL, React, REST APIs, and Machine Learning."
     try:
-        r_res = supabase.table("resume_versions").select("raw_content, skills_summary").eq("user_id", effective_user_id).order("created_at", desc=True).limit(1).execute()
+        r_res = supabase.table("resume_versions").select("raw_content, skills_summary").eq("user_id", user_id).order("created_at", desc=True).limit(1).execute()
         if r_res.data and r_res.data[0].get("raw_content"):
             resume_summary = r_res.data[0]["raw_content"][:3000]
         elif r_res.data and r_res.data[0].get("skills_summary"):
@@ -300,7 +299,7 @@ def list_target_companies(
     location: Optional[str] = Query(None, description="Filter by city/location"),
     industry: Optional[str] = Query(None, description="Filter by industry sector"),
     fresher_only: Optional[bool] = Query(None, description="Filter to fresher-friendly companies"),
-    user_id: Optional[str] = Depends(get_current_user_optional)
+    user_id: str = Depends(get_current_user)
 ):
     """
     Returns curated list of high-value companies to apply to,

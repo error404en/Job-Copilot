@@ -212,7 +212,7 @@ def generate_tailored_resume_json(raw_content: str, jd_text: str, missing_keywor
     RULES:
     - Extract ONLY information that is explicitly present in the text. 
     - Do NOT invent, infer, or fill missing values. If a field is missing, use null or an empty list.
-    - Do NOT extract or include any phone numbers.
+    - Extract phone number if explicitly present in the resume (otherwise null).
     - Explicitly prioritize extracting links for GitHub, LinkedIn, and any personal portfolio website.
     - For projects: "name" is the project name (e.g. "LitLens AI"), "tech" is the key stack, "link" is the direct URL to the repo/live site (e.g. "github.com/error404en/LitLensAI"), and "one_line_result" is a synthesized punchy 1-line summary of the core outcome or metric.
     - For "bullets" under experience/projects: copy the existing bullet points verbatim.
@@ -226,6 +226,7 @@ def generate_tailored_resume_json(raw_content: str, jd_text: str, missing_keywor
     {{
       "name": "string",
       "email": "string",
+      "phone": "string or null",
       "linkedin": "string",
       "github": "string",
       "portfolio_website": "string",

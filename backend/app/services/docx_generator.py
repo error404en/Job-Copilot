@@ -12,6 +12,56 @@ from docx.shared import Pt, Inches, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+
+def _add_hyperlink(paragraph, display_text: str, url: str, size: float = 9.5, color_hex: str = "1A568C"):
+    """Adds a genuine clickable OpenXML <w:hyperlink> relationship to a paragraph."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        return None
+    target_url = clean_url
+    if not target_url.lower().startswith(("http://", "https://", "mailto:")):
+        target_url = f"https://{target_url}"
+
+    part = paragraph.part
+    r_id = part.relate_to(target_url, RT.HYPERLINK, is_external=True)
+
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), r_id)
+
+    new_run = OxmlElement("w:r")
+    rPr = OxmlElement("w:rPr")
+
+    rFonts = OxmlElement("w:rFonts")
+    rFonts.set(qn("w:ascii"), "Calibri")
+    rFonts.set(qn("w:hAnsi"), "Calibri")
+    rPr.append(rFonts)
+
+    c = OxmlElement("w:color")
+    c.set(qn("w:val"), color_hex)
+    rPr.append(c)
+
+    u = OxmlElement("w:u")
+    u.set(qn("w:val"), "single")
+    rPr.append(u)
+
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(int(size * 2)))
+    rPr.append(sz)
+
+    szCs = OxmlElement("w:szCs")
+    szCs.set(qn("w:val"), str(int(size * 2)))
+    rPr.append(szCs)
+
+    new_run.append(rPr)
+    t = OxmlElement("w:t")
+    t.text = display_text
+    new_run.append(t)
+
+    hyperlink.append(new_run)
+    paragraph._p.append(hyperlink)
+    return hyperlink
 
 
 def _set_font(run, name="Calibri", size=10, bold=False, color: Optional[RGBColor] = None):
@@ -75,19 +125,38 @@ def generate_docx_from_structured_resume(resume_data: dict) -> bytes:
     name_run = name_para.add_run(resume_data.get("name", "").upper())
     _set_font(name_run, name="Calibri", size=17, bold=True)
 
-    # ── Contact line (centered)
-    contact_parts = []
-    if resume_data.get("portfolio_website"): contact_parts.append(str(resume_data["portfolio_website"]).strip())
-    if resume_data.get("github"): contact_parts.append(str(resume_data["github"]).strip())
-    if resume_data.get("linkedin"): contact_parts.append(str(resume_data["linkedin"]).strip())
-    if resume_data.get("email"): contact_parts.append(str(resume_data["email"]).strip())
+    # ── Contact line (centered, clickable hyperlinks + optional phone)
+    contact_items = []
+    if resume_data.get("portfolio_website"):
+        v = str(resume_data["portfolio_website"]).strip()
+        contact_items.append(("link", v, v))
+    if resume_data.get("github"):
+        v = str(resume_data["github"]).strip()
+        contact_items.append(("link", v, v))
+    if resume_data.get("linkedin"):
+        v = str(resume_data["linkedin"]).strip()
+        contact_items.append(("link", v, v))
+    if resume_data.get("email"):
+        v = str(resume_data["email"]).strip()
+        contact_items.append(("link", v, v if v.lower().startswith("mailto:") else f"mailto:{v}"))
+    if resume_data.get("phone"):
+        v = str(resume_data["phone"]).strip()
+        if v.lower() not in ("none", "null", ""):
+            contact_items.append(("text", v, None))
 
     contact_para = doc.add_paragraph()
     contact_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     contact_para.paragraph_format.space_before = Pt(0)
     contact_para.paragraph_format.space_after = Pt(3)
-    contact_run = contact_para.add_run(" | ".join(contact_parts))
-    _set_font(contact_run, size=9.5, color=RGBColor(0x33, 0x33, 0x33))
+    for idx, (kind, display_text, target_url) in enumerate(contact_items):
+        if idx > 0:
+            sep_run = contact_para.add_run(" | ")
+            _set_font(sep_run, size=9.5, color=RGBColor(0x33, 0x33, 0x33))
+        if kind == "link" and target_url:
+            _add_hyperlink(contact_para, display_text, target_url, size=9.5, color_hex="1A568C")
+        else:
+            t_run = contact_para.add_run(display_text)
+            _set_font(t_run, size=9.5, color=RGBColor(0x33, 0x33, 0x33))
 
     # ── Summary (optional, dense 4-sentence authoritative profile)
     if resume_data.get("summary"):
@@ -153,20 +222,23 @@ def generate_docx_from_structured_resume(resume_data: dict) -> bytes:
                 tech_run = proj_para.add_run(f" | {tech}")
                 _set_font(tech_run, size=9, color=RGBColor(0x55, 0x55, 0x55))
                 
-            # Add link and one-line result directly under the project name
+            # Add clickable link and one-line result directly under the project name
             link = (proj.get("link") or "").strip()
             one_line = (proj.get("one_line_result") or "").strip()
-            if (link and link.lower() not in ("none", "null")) or (one_line and one_line.lower() not in ("none", "null")):
+            has_link = bool(link and link.lower() not in ("none", "null"))
+            has_one_line = bool(one_line and one_line.lower() not in ("none", "null"))
+            if has_link or has_one_line:
                 meta_para = doc.add_paragraph()
                 meta_para.paragraph_format.space_before = Pt(0)
                 meta_para.paragraph_format.space_after = Pt(1.5)
-                parts = []
-                if link and link.lower() not in ("none", "null"):
-                    parts.append(f"🔗 {link}")
-                if one_line and one_line.lower() not in ("none", "null"):
-                    parts.append(one_line)
-                meta_run = meta_para.add_run(" | ".join(parts))
-                _set_font(meta_run, size=9, color=RGBColor(0x00, 0x00, 0xEE), bold=False)
+                if has_link:
+                    _add_hyperlink(meta_para, link, link, size=9, color_hex="1A568C")
+                if has_link and has_one_line:
+                    sep_run = meta_para.add_run(" | ")
+                    _set_font(sep_run, size=9, color=RGBColor(0x55, 0x55, 0x55))
+                if has_one_line:
+                    ol_run = meta_para.add_run(one_line)
+                    _set_font(ol_run, size=9, color=RGBColor(0x33, 0x33, 0x33))
                 
 
             for bullet in proj.get("bullets", []):

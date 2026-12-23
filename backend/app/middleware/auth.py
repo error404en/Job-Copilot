@@ -25,7 +25,8 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Security(securi
     Returns the Clerk user ID string (the 'sub' claim).
     """
     token = credentials.credentials
-    if token in ("dev-token", "test-token", "bearer_token_dev"):
+    env = os.environ.get("ENVIRONMENT", "").lower()
+    if env in ("development", "test") and token in ("dev-token", "test-token", "bearer_token_dev"):
         return os.environ.get("DEV_USER_ID", "user_3JAc1CetYlxL6He1C2hgocU9p76")
     try:
         signing_key = _jwks_client.get_signing_key_from_jwt(token)

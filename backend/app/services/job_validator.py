@@ -238,4 +238,26 @@ def is_valid_job_posting(role_title: str, url: str, company_name: str = "", raw_
         if "netflix" in jd_lower and ("sign up" in jd_lower or "media center" in jd_lower) and "ultimate flexipack" in jd_lower:
             return False, "Irrelevant Netflix text in JD"
 
+        # Reject login walls, 404/expired pages, and CAPTCHA/bot walls
+        login_wall_phrases = [
+            "sign in to linkedin", "join linkedin", "sign in to continue",
+            "log in to view", "create an account to continue", "sign in to view this job"
+        ]
+        if any(p in jd_lower for p in login_wall_phrases):
+            return False, "Login wall detected instead of job description"
+
+        error_404_phrases = [
+            "404 page not found", "error 404", "this page doesn't exist",
+            "page not found", "job is no longer available", "position has been filled"
+        ]
+        if any(p in jd_lower for p in error_404_phrases):
+            return False, "404 or expired job page detected"
+
+        captcha_phrases = [
+            "verify you are human", "cloudflare ray id", "checking your browser before accessing",
+            "enable javascript and cookies to continue", "please complete the captcha"
+        ]
+        if any(p in jd_lower for p in captcha_phrases):
+            return False, "CAPTCHA / anti-bot wall detected instead of job description"
+
     return True, "Valid job posting"

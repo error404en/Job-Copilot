@@ -69,41 +69,41 @@ def _is_rate_limit_error(e: Exception) -> bool:
 # Fallback model chains — High-quota production tier
 # ---------------------------------------------------------------------------
 
-GEMINI_TEXT_MODELS = [
+GEMINI_TEXT_MODELS = list(dict.fromkeys([
     GEMINI_MODEL,              # gemini-2.5-flash
     "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
-]
+    "gemini-2.5-flash-lite",
+]))
 
-GEMINI_JSON_MODELS = [
+GEMINI_JSON_MODELS = list(dict.fromkeys([
     GEMINI_MODEL,              # gemini-2.5-flash
     "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
-]
+    "gemini-2.5-flash-lite",
+]))
 
-GEMINI_VISION_MODELS = [
+GEMINI_VISION_MODELS = list(dict.fromkeys([
     GEMINI_VISION_MODEL,       # gemini-2.5-flash
     "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
-]
+    "gemini-2.5-flash-lite",
+]))
 
-GROQ_MODELS = [
+GROQ_MODELS = list(dict.fromkeys([
     GROQ_MODEL,                # qwen/qwen3.8-27b
     "openai/gpt-oss-20b",      # fast, high quota
     "allam-2-7b",
     "openai/gpt-oss-120b",      # 120b fallback (200k TPD)
-]
+]))
 
 
-# Local open source fallback (Ollama) to guarantee NO rate limits
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+# Local open source fallback (Ollama) — initialized only when explicitly configured
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "").strip()
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1")
-try:
-    ollama_client = Groq(api_key="ollama", base_url=OLLAMA_BASE_URL)
-except:
-    ollama_client = None
+ollama_client = None
+if OLLAMA_BASE_URL:
+    try:
+        ollama_client = Groq(api_key="ollama", base_url=OLLAMA_BASE_URL)
+    except Exception:
+        ollama_client = None
 
 # ---------------------------------------------------------------------------
 # Low-level single-model callers
@@ -478,48 +478,69 @@ def generate_structured(prompt: str, schema_class: Type[T], use_groq: bool = Fal
         except Exception:
             pass
 
-    raw_json: Optional[str] = None
+    def _parse_candidate(candidate_raw: Optional[str], provider_name: str):
+        if candidate_raw is None:
+            return None
+        cleaned = candidate_raw.strip()
+        if cleaned.startswith("```json"):
+            cleaned = cleaned[7:]
+            if "```" in cleaned:
+                cleaned = cleaned[:cleaned.rfind("```")]
+        elif cleaned.startswith("```"):
+            cleaned = cleaned[3:]
+            if "```" in cleaned:
+                cleaned = cleaned[:cleaned.rfind("```")]
+        try:
+            data = json.loads(cleaned.strip())
+            validated = schema_class(**data)
+            _put_in_cache(full_prompt, cleaned)
+            return validated
+        except Exception as e:
+            print(f"[LLM] {provider_name} returned invalid JSON/schema, falling back: {e}")
+            return None
+
+    last_raw: Optional[str] = None
 
     # If explicitly requested, try Groq first
     if use_groq and groq_client:
-        raw_json = _try_groq_json(full_prompt)
+        candidate = _try_groq_json(full_prompt)
+        last_raw = candidate if candidate is not None else last_raw
+        parsed = _parse_candidate(candidate, "Groq")
+        if parsed is not None:
+            return parsed
 
     # Primary default: Gemini (high quota, 1M+ TPM, fast structured outputs)
-    if raw_json is None:
-        raw_json = _try_gemini_json(full_prompt)
+    candidate = _try_gemini_json(full_prompt)
+    last_raw = candidate if candidate is not None else last_raw
+    parsed = _parse_candidate(candidate, "Gemini")
+    if parsed is not None:
+        return parsed
 
-    # Secondary fallback: Groq (if Gemini fails or was skipped)
-    if raw_json is None and groq_client:
-        print("[LLM] All Gemini JSON models failed, falling back to Groq chain.")
-        raw_json = _try_groq_json(full_prompt)
+    # Secondary fallback: Groq (if Gemini fails, was skipped, or returned invalid JSON)
+    if groq_client:
+        print("[LLM] Gemini JSON failed or invalid, falling back to Groq chain.")
+        candidate = _try_groq_json(full_prompt)
+        last_raw = candidate if candidate is not None else last_raw
+        parsed = _parse_candidate(candidate, "Groq")
+        if parsed is not None:
+            return parsed
 
-    # Tertiary fallback: Local Ollama
-    if raw_json is None:
-        print("[LLM] All cloud LLMs failed, falling back to Local Ollama.")
-        raw_json = _try_ollama_json(full_prompt)
+    # Tertiary fallback: Local Ollama (if configured)
+    if ollama_client:
+        print("[LLM] Cloud LLMs failed or invalid, falling back to Local Ollama.")
+        candidate = _try_ollama_json(full_prompt)
+        last_raw = candidate if candidate is not None else last_raw
+        parsed = _parse_candidate(candidate, "Ollama")
+        if parsed is not None:
+            return parsed
 
-    if raw_json is None:
-        raise RuntimeError(
-            "All LLM providers exhausted (Gemini + Groq + Local Ollama). "
-            "Check your API keys, rate limits, or ensure Ollama is running locally."
-        )
+    if last_raw is not None:
+        raise ValueError("All LLM providers returned malformed JSON or failed schema validation.")
 
-    # Strip markdown fences defensively
-    raw_json = raw_json.strip()
-    if raw_json.startswith("```json"):
-        raw_json = raw_json[7:]
-        raw_json = raw_json[:raw_json.rfind("```")]
-    elif raw_json.startswith("```"):
-        raw_json = raw_json[3:]
-        raw_json = raw_json[:raw_json.rfind("```")]
-
-    try:
-        data = json.loads(raw_json.strip())
-        _put_in_cache(full_prompt, raw_json)
-        return schema_class(**data)
-    except Exception as e:
-        print(f"[LLM] JSON parse error.\nRaw output:\n{raw_json}")
-        raise e
+    raise RuntimeError(
+        "All LLM providers exhausted (Gemini + Groq + Local Ollama). "
+        "Check your API keys, rate limits, or ensure Ollama is running locally."
+    )
 
 
 

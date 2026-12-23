@@ -234,7 +234,7 @@
         <div class="monogram">JC</div>
         <span class="brand-name">jobcopilot</span>
       </div>
-      <span class="badge mono">v2.4 Fleet</span>
+      <span class="badge mono">v3.0 Fleet</span>
     </div>
     <h1 class="headline serif">One-click <i>auto-fill.</i></h1>
   </div>
@@ -258,6 +258,16 @@
       <span style="font-size: 10px; font-weight: 600; color: #5EEAA8;">● Top Fit</span>
     </div>
     <span id="resumeTitle">Loading...</span>
+  </div>
+
+  <div class="glass" style="padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+      <span class="mono" style="font-size: 10px; color: #8C97FF;">AUTO-ATTACH RESUME FILE</span>
+      <button id="clearResumeBtn" type="button" title="Remove pinned resume" style="display: none; width: 20px; height: 20px; margin: 0; border-radius: 999px; background: rgba(255,255,255,0.08); color: #A8A59D; font-size: 12px; padding: 0;">×</button>
+    </div>
+    <div id="pinnedResumeStatus" style="font-size: 11px; color: #C9C6BE; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">No resume file pinned (click to enable auto-attach)</div>
+    <input type="file" id="pinResumeInput" accept=".pdf,.doc,.docx" style="display: none;" />
+    <button id="pinResumeBtn" type="button" class="btn-secondary" style="height: 32px; font-size: 11px; margin: 0;">📎 Pin Resume PDF/DOCX</button>
   </div>
 
   <button id="autofillBtn" class="btn-primary">⚡ Smart Auto-Fill Form</button>

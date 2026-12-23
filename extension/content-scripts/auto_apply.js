@@ -1,108 +1,358 @@
 /**
- * JobCopilot Intelligent Auto-Apply Engine (v2.0)
- * Reads and analyzes the active page to intelligently populate the ENTIRE application form:
- * - Standard Identity & Contact (Name, Email, Phone, Country, City, Address)
- * - Online Portals & Profiles (LinkedIn, GitHub, Portfolio, Twitter)
- * - Education (School, Degree, Major, Graduation Year, CGPA/GPA)
- * - Experience & Work History (Current Company, Title, Total Exp, Notice Period)
- * - Compensation Expectations (Expected CTC, Current CTC, Currency)
- * - Work Authorization & Sponsorship (Legal Right to Work, Visa Sponsorship, 18+ Age, Relocation)
- * - Dropdowns (<select>), Radio Groups & Terms Checkboxes
- * - On-Demand AI Question Solver: Reads company-specific / screening textareas from the DOM
- *   and answers them in first-person using candidate's verified resume background.
+ * JobCopilot Intelligent Auto-Apply Engine (v3.0)
+ * Unified, Shadow-DOM-aware, iframe-capable ATS auto-fill engine:
+ * - Tiered hint extraction (never leaks sibling labels across multi-field <fieldset> containers)
+ * - React/Vue/Angular-safe setters for <input>, <textarea>, and contenteditable="true"
+ * - Automatic resume PDF/DOCX attachment via DataTransfer from pinned resume in chrome.storage.local
+ * - Native <select> fuzzy matching + async ARIA/react-select/Workday custom comboboxes
+ * - Native radios, ARIA [role="radio"], styled Yes/No buttons (strictly grounded in user profile)
+ * - Full screening question collector (text/number/textarea/contenteditable/select) + AI solver
+ * - SPA delayed retries + debounced MutationObserver for multi-step ATS flows
+ * - NEVER clicks Submit/Apply
  */
 
-(async () => {
-  const bannedDomains = ['indeed.com', 'glassdoor.com', 'naukri.com'];
-  if (bannedDomains.some(domain => window.location.hostname.includes(domain))) {
+(function () {
+  if (window.__JOBCOPILOT_AUTOAPPLY_V3__) {
     return;
   }
+  window.__JOBCOPILOT_AUTOAPPLY_V3__ = true;
+
+  const BANNED_DOMAINS = ['indeed.com', 'glassdoor.com', 'naukri.com'];
+  const isBanned = BANNED_DOMAINS.some((d) => (window.location.hostname || '').includes(d));
 
   let cachedData = null;
+  let lastCustomQuestions = [];
+  let lastFilledCount = 0;
+  let lastResumeAttached = false;
   let isSolvingAI = false;
+  let isRunningCycle = false;
+  let qidCounter = 0;
 
-  // React/Vue/Angular-compatible native property setters
-  const setNativeValue = (element, value) => {
-    if (!element || value === undefined || value === null || value === '') return false;
-    try {
-      const proto = Object.getPrototypeOf(element);
-      const setter = (Object.getOwnPropertyDescriptor(proto, 'value') || Object.getOwnPropertyDescriptor(element, 'value'))?.set;
-      if (setter) {
-        setter.call(element, value);
-      } else {
-        element.value = value;
+  // ---------------------------------------------------------------------------
+  // Utilities: HTML escaping, Shadow DOM deep query, visibility, native setters
+  // ---------------------------------------------------------------------------
+
+  const escapeHtml = (str) =>
+    String(str || '').replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[ch]));
+
+  const escRx = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const queryAllDeep = (selector, root = document) => {
+    const results = [];
+    const seen = new Set();
+
+    const walk = (node) => {
+      if (!node || typeof node.querySelectorAll !== 'function') return;
+      let matched = [];
+      try {
+        matched = node.querySelectorAll(selector);
+      } catch (e) {
+        return;
       }
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      element.dispatchEvent(new Event('change', { bubbles: true }));
-      element.dispatchEvent(new Event('blur', { bubbles: true }));
-      element.style.outline = '2px solid #10b981';
-      element.style.backgroundColor = 'rgba(16, 185, 129, 0.08)';
+      for (const el of matched) {
+        if (!seen.has(el)) {
+          seen.add(el);
+          results.push(el);
+        }
+      }
+      let all = [];
+      try {
+        all = node.querySelectorAll('*');
+      } catch (e) {
+        return;
+      }
+      for (const el of all) {
+        if (el.shadowRoot) {
+          walk(el.shadowRoot);
+        }
+      }
+    };
+
+    walk(root);
+    return results;
+  };
+
+  const getRootForElement = (el) => {
+    const root = el && typeof el.getRootNode === 'function' ? el.getRootNode() : document;
+    return root && typeof root.querySelector === 'function' ? root : document;
+  };
+
+  const isVisible = (el) => {
+    if (!el || el.disabled || el.readOnly) return false;
+    if (el.getAttribute && (el.getAttribute('aria-hidden') === 'true' || el.getAttribute('disabled') !== null)) {
+      return false;
+    }
+    try {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') === 0) {
+        return false;
+      }
+    } catch (e) {
+      // Ignore style read errors in non-browser stubs
+    }
+    if (typeof el.getBoundingClientRect === 'function') {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0 && el.type !== 'file') {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const highlightField = (el, color = '#10b981', bg = 'rgba(16, 185, 129, 0.08)') => {
+    try {
+      el.style.outline = `2px solid ${color}`;
+      el.style.backgroundColor = bg;
+    } catch (e) {
+      // noop
+    }
+  };
+
+  const dispatchControlEvents = (el) => {
+    try {
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('blur', { bubbles: true, composed: true }));
+    } catch (e) {
+      try {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new Event('blur', { bubbles: true }));
+      } catch (e2) {
+        // noop
+      }
+    }
+  };
+
+  const setNativeValue = (element, value) => {
+    if (!element || value === undefined || value === null || String(value) === '') return false;
+    const strVal = String(value);
+    try {
+      if (element.isContentEditable || element.getAttribute?.('contenteditable') === 'true') {
+        element.focus?.();
+        element.textContent = strVal;
+        dispatchControlEvents(element);
+        highlightField(element);
+        return true;
+      }
+      element.focus?.();
+      const proto = Object.getPrototypeOf(element);
+      const setter =
+        Object.getOwnPropertyDescriptor(proto, 'value')?.set ||
+        Object.getOwnPropertyDescriptor(element, 'value')?.set;
+      if (setter) {
+        setter.call(element, strVal);
+      } else {
+        element.value = strVal;
+      }
+      dispatchControlEvents(element);
+      highlightField(element);
       return true;
     } catch (e) {
       return false;
     }
   };
 
-  // Helper to extract full contextual hint for any form element from surrounding DOM
-  const getElementHint = (el) => {
+  const getCurrentValue = (el) => {
     if (!el) return '';
-    const labelEl = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : el.closest('label');
-    const container = el.closest('.field, .form-group, fieldset, [data-automation-id], .application-question, .form-item, tr, li');
-    const containerText = container ? container.innerText.slice(0, 300) : '';
-    const legendEl = el.closest('fieldset')?.querySelector('legend');
-
-    return [
-      el.name,
-      el.id,
-      el.placeholder,
-      el.getAttribute('aria-label'),
-      el.getAttribute('aria-labelledby'),
-      el.getAttribute('autocomplete'),
-      el.getAttribute('data-automation-id'),
-      labelEl ? labelEl.innerText : '',
-      legendEl ? legendEl.innerText : '',
-      containerText
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
+    if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true') {
+      return (el.textContent || '').trim();
+    }
+    return String(el.value || '').trim();
   };
 
-  // Detect company name and role title directly from page DOM if not known
+  const isSubmitLike = (el) => {
+    if (!el) return false;
+    const type = (el.type || '').toLowerCase();
+    if (type === 'submit' || type === 'reset' || type === 'button') return true;
+    const text = (el.innerText || el.textContent || el.value || el.getAttribute?.('aria-label') || '').trim().toLowerCase();
+    if (el.tagName === 'BUTTON' && /\b(submit|apply\s+now|send\s+application|finish)\b/.test(text)) {
+      return true;
+    }
+    return false;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Tiered Hint Extraction (prevents <fieldset> label contamination)
+  // ---------------------------------------------------------------------------
+
+  const FILLABLE_SELECTOR =
+    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), select, textarea, [role="combobox"], [contenteditable="true"]';
+
+  const getTextFromIds = (idsStr, root) => {
+    if (!idsStr) return '';
+    return idsStr
+      .split(/\s+/)
+      .map((id) => {
+        try {
+          const target =
+            root.querySelector(`#${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id}`) ||
+            document.getElementById(id);
+          return target ? (target.innerText || target.textContent || '').trim() : '';
+        } catch (e) {
+          return '';
+        }
+      })
+      .filter(Boolean)
+      .join(' ');
+  };
+
+  const getDirectLabelText = (el) => {
+    const root = getRootForElement(el);
+    const parts = [];
+
+    if (el.id) {
+      try {
+        const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id;
+        const labelEl = root.querySelector(`label[for="${escapedId}"]`) || document.querySelector(`label[for="${escapedId}"]`);
+        if (labelEl) parts.push((labelEl.innerText || labelEl.textContent || '').trim());
+      } catch (e) {
+        // noop
+      }
+    }
+
+    const wrapLabel = el.closest?.('label');
+    if (wrapLabel) {
+      parts.push((wrapLabel.innerText || wrapLabel.textContent || '').trim());
+    }
+
+    if (el.getAttribute) {
+      const ariaLabel = el.getAttribute('aria-label');
+      if (ariaLabel) parts.push(ariaLabel);
+      const labelledBy = el.getAttribute('aria-labelledby');
+      if (labelledBy) parts.push(getTextFromIds(labelledBy, root));
+    }
+
+    return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  };
+
+  const getFieldHints = (el) => {
+    if (!el) return { direct: '', singleFieldContainer: '', label: '' };
+
+    const directLabel = getDirectLabelText(el);
+    const directParts = [
+      directLabel,
+      el.placeholder,
+      el.name,
+      el.id,
+      el.getAttribute?.('autocomplete'),
+      el.getAttribute?.('data-automation-id'),
+      el.getAttribute?.('data-testid')
+    ].filter(Boolean);
+
+    const direct = directParts.join(' ').replace(/\s+/g, ' ').toLowerCase().trim();
+
+    let singleContainerText = '';
+    const containerSelectors =
+      '.field, .form-group, .application-question, .form-item, [data-automation-id], [class*="field"], [class*="question"], tr, li';
+
+    let cur = el.parentElement;
+    let depth = 0;
+    while (cur && depth < 6) {
+      if (cur.tagName === 'FIELDSET' || cur.tagName === 'FORM' || cur.tagName === 'BODY') {
+        break;
+      }
+      const isCandidate = cur.matches?.(containerSelectors);
+      if (isCandidate) {
+        let controlCount = 0;
+        try {
+          controlCount = cur.querySelectorAll(FILLABLE_SELECTOR).length;
+        } catch (e) {
+          controlCount = 99;
+        }
+        if (controlCount <= 1) {
+          singleContainerText = (cur.innerText || cur.textContent || '').slice(0, 260).replace(/\s+/g, ' ').trim();
+          break;
+        } else {
+          // Stop ascending once we hit a multi-field wrapper so sibling labels never contaminate this field
+          break;
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+
+    const humanLabel = (
+      directLabel ||
+      el.getAttribute?.('aria-label') ||
+      el.placeholder ||
+      singleContainerText.slice(0, 140) ||
+      el.name ||
+      el.id ||
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .replace(/\*+$/, '')
+      .trim();
+
+    return {
+      direct,
+      singleFieldContainer: singleContainerText.toLowerCase(),
+      label: humanLabel
+    };
+  };
+
+  // Evaluate every matcher against direct hints FIRST; only fall back to single-field container if none matched
+  const matchField = (hints, matchers) => {
+    for (const m of matchers) {
+      if (m.test(hints.direct)) return m;
+    }
+    if (hints.singleFieldContainer) {
+      for (const m of matchers) {
+        if (m.test(hints.singleFieldContainer)) return m;
+      }
+    }
+    return null;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Job Context Detection
+  // ---------------------------------------------------------------------------
+
   const detectPageJobContext = () => {
     let company = '';
     let role = '';
 
-    // 1. Lever
     const leverHeadline = document.querySelector('.posting-headline h2');
-    const leverCompany = document.querySelector('.main-header-logo img')?.getAttribute('alt') || document.querySelector('.posting-headline .company-name');
-    if (leverHeadline) role = leverHeadline.innerText.trim();
-    if (leverCompany) company = (typeof leverCompany === 'string' ? leverCompany : leverCompany.innerText).trim();
-
-    // 2. Greenhouse
-    const ghTitle = document.querySelector('.app-title') || document.querySelector('#header .job-title');
-    const ghCompany = document.querySelector('.company-name') || document.querySelector('#header .company-name');
-    if (ghTitle) role = ghTitle.innerText.trim();
-    if (ghCompany) company = ghCompany.innerText.trim();
-
-    // 3. Ashby
-    const ashbyHeader = document.querySelector('h1, h2');
-    if (ashbyHeader && window.location.hostname.includes('ashby')) {
-      role = ashbyHeader.innerText.trim();
-      const parts = window.location.pathname.split('/');
-      if (parts[1]) company = parts[1].replace(/[-_]/g, ' ');
+    const leverCompany =
+      document.querySelector('.main-header-logo img')?.getAttribute('alt') ||
+      document.querySelector('.posting-headline .company-name');
+    if (leverHeadline) role = (leverHeadline.innerText || leverHeadline.textContent || '').trim();
+    if (leverCompany) {
+      company = (typeof leverCompany === 'string' ? leverCompany : leverCompany.innerText || leverCompany.textContent || '').trim();
     }
 
-    // 4. Workday
-    const wdTitle = document.querySelector('[data-automation-id="jobPostingHeader"]');
-    if (wdTitle) role = wdTitle.innerText.trim();
+    const ghTitle = document.querySelector('.app-title') || document.querySelector('#header .job-title');
+    const ghCompany = document.querySelector('.company-name') || document.querySelector('#header .company-name');
+    if (ghTitle) role = (ghTitle.innerText || ghTitle.textContent || '').trim();
+    if (ghCompany) company = (ghCompany.innerText || ghCompany.textContent || '').trim();
 
-    // 5. Generic Document Title fallback
+    if ((window.location.hostname || '').includes('ashby')) {
+      const ashbyHeader = document.querySelector('h1, h2');
+      if (ashbyHeader) role = (ashbyHeader.innerText || ashbyHeader.textContent || '').trim();
+      const parts = (window.location.pathname || '').split('/').filter(Boolean);
+      if (parts[0]) company = parts[0].replace(/[-_]/g, ' ');
+    }
+
+    const wdTitle = document.querySelector('[data-automation-id="jobPostingHeader"]');
+    if (wdTitle) role = (wdTitle.innerText || wdTitle.textContent || '').trim();
+
     if (!role && document.title) {
-      const titleParts = document.title.split(/[-–|·at]/i).map(s => s.trim()).filter(Boolean);
+      const titleParts = document.title
+        .split(/[-–|·]| at /i)
+        .map((s) => s.trim())
+        .filter(Boolean);
       if (titleParts.length >= 2) {
         role = titleParts[0];
-        company = titleParts[1];
+        company = company || titleParts[1];
       } else if (titleParts.length === 1) {
         role = titleParts[0];
       }
@@ -111,223 +361,510 @@
     return { company, role };
   };
 
-  // Scans the page and executes deterministic auto-fill across all supported field types
-  const executeAutoFill = (data, overwrite = false) => {
-    if (!data) return { filledCount: 0, customQuestions: [] };
-    let filledCount = 0;
-    const fullName = data.full_name || `${data.first_name || ''} ${data.last_name || ''}`.trim();
+  // ---------------------------------------------------------------------------
+  // Resume File Auto-Attachment (chrome.storage.local -> DataTransfer)
+  // ---------------------------------------------------------------------------
 
-    // --- 1. Text Inputs & Textareas ---
-    const textInputs = Array.from(
-      document.querySelectorAll(
-        'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea'
-      )
+  const getPinnedResume = () =>
+    new Promise((resolve) => {
+      try {
+        if (typeof chrome === 'undefined' || !chrome.storage?.local) {
+          resolve(null);
+          return;
+        }
+        chrome.storage.local.get(['jobcopilot_pinned_resume'], (items) => {
+          if (chrome.runtime?.lastError) {
+            resolve(null);
+          } else {
+            resolve(items?.jobcopilot_pinned_resume || null);
+          }
+        });
+      } catch (e) {
+        resolve(null);
+      }
+    });
+
+  const attachPinnedResume = async (overwrite = false) => {
+    const pinned = await getPinnedResume();
+    if (!pinned || !pinned.base64 || !pinned.name) return { attached: false, fileName: '' };
+
+    const fileInputs = queryAllDeep('input[type="file"]');
+    if (!fileInputs.length) return { attached: false, fileName: pinned.name };
+
+    // Choose resume input (avoid cover letter / photo / avatar / transcript inputs)
+    const avoidRe = /cover\s*letter|photo|avatar|headshot|picture|transcript|portfolio|writing\s*sample/i;
+    const resumeRe = /resume|cv|curriculum|upload.*file|attachment/i;
+
+    let targetInput = fileInputs.find((el) => {
+      const h = getFieldHints(el);
+      const combined = `${h.direct} ${h.singleFieldContainer}`;
+      return resumeRe.test(combined) && !avoidRe.test(combined);
+    });
+
+    if (!targetInput) {
+      targetInput = fileInputs.find((el) => {
+        const h = getFieldHints(el);
+        return !avoidRe.test(`${h.direct} ${h.singleFieldContainer}`);
+      });
+    }
+
+    if (!targetInput) return { attached: false, fileName: pinned.name };
+    if (!overwrite && targetInput.files && targetInput.files.length > 0) {
+      return { attached: true, fileName: pinned.name, alreadyPresent: true };
+    }
+
+    try {
+      const bin = atob(pinned.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      const file = new File([bytes], pinned.name, {
+        type: pinned.type || 'application/pdf'
+      });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      targetInput.files = dt.files;
+      dispatchControlEvents(targetInput);
+      highlightField(targetInput);
+      return { attached: true, fileName: pinned.name };
+    } catch (e) {
+      console.warn('[JobCopilot] Resume attach error:', e);
+      return { attached: false, fileName: pinned.name };
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Fuzzy Option Matching (native <select> & ARIA comboboxes)
+  // ---------------------------------------------------------------------------
+
+  const findBestOptionIndex = (optionsTextList, targetValue, synonyms = null) => {
+    const val = String(targetValue || '').trim().toLowerCase();
+    if (!val && !synonyms) return -1;
+
+    const cleanOpts = optionsTextList.map((t) => String(t || '').trim());
+    const lowerOpts = cleanOpts.map((t) => t.toLowerCase());
+
+    const isPlaceholder = (text, idx) =>
+      idx === 0 && /^(select|choose|--|please\s+select|none|\s*$)/i.test(text);
+
+    if (val) {
+      // 1. Exact
+      const exact = lowerOpts.findIndex((t, i) => !isPlaceholder(t, i) && t === val);
+      if (exact !== -1) return exact;
+      // 2. StartsWith
+      const starts = lowerOpts.findIndex((t, i) => !isPlaceholder(t, i) && t.startsWith(val));
+      if (starts !== -1) return starts;
+      // 3. Word-boundary / includes
+      const incl = lowerOpts.findIndex((t, i) => !isPlaceholder(t, i) && t.includes(val));
+      if (incl !== -1) return incl;
+    }
+
+    if (synonyms && synonyms.test) {
+      const synIdx = lowerOpts.findIndex((t, i) => !isPlaceholder(t, i) && synonyms.test(t));
+      if (synIdx !== -1) return synIdx;
+    }
+
+    return -1;
+  };
+
+  const getDegreeSynonyms = (degStr) => {
+    const d = String(degStr || '').toLowerCase();
+    if (/b\.?tech|b\.?e\b|b\.?s\b|bachelor|undergrad/.test(d)) {
+      return /bachelor|b\.?\s?tech|b\.?\s?e\.?\b|b\.?\s?s\.?\b|undergraduate/i;
+    }
+    if (/m\.?tech|m\.?s\b|master|mba|postgrad/.test(d)) {
+      return /master|m\.?\s?tech|m\.?\s?s\.?\b|mba|graduate/i;
+    }
+    if (/ph\.?d|doctor/.test(d)) {
+      return /ph\.?\s?d|doctor/i;
+    }
+    return null;
+  };
+
+  const fillCustomDropdown = async (el, targetValue, synonyms = null, overwrite = false) => {
+    if (!el || (!targetValue && !synonyms)) return false;
+
+    const existingText =
+      el.tagName === 'INPUT'
+        ? (el.value || '').trim()
+        : (el.innerText || el.textContent || '').trim();
+
+    const looksUnselected =
+      !existingText || /^(select|choose|--|please\s+select|search|type\s+to\s+search|none)/i.test(existingText);
+
+    if (!overwrite && !looksUnselected) return false;
+
+    try {
+      el.focus?.();
+      el.click?.();
+      if (el.tagName === 'INPUT' && targetValue) {
+        setNativeValue(el, targetValue);
+      } else {
+        const innerInput = el.querySelector?.('input');
+        if (innerInput && targetValue) {
+          innerInput.focus?.();
+          setNativeValue(innerInput, targetValue);
+        }
+      }
+    } catch (e) {
+      return false;
+    }
+
+    const optionSelector = '[role="option"], [data-automation-id="promptOption"], [class*="option"]:not([role="listbox"])';
+    let options = [];
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await sleep(50);
+      const found = queryAllDeep(optionSelector).filter((opt) => isVisible(opt));
+      if (found.length > 0) {
+        options = found;
+        break;
+      }
+    }
+
+    if (!options.length) {
+      // Close popup cleanly if no options appeared
+      el.dispatchEvent?.(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return false;
+    }
+
+    const labels = options.map((opt) => (opt.innerText || opt.textContent || '').trim());
+    const idx = findBestOptionIndex(labels, targetValue, synonyms);
+    if (idx >= 0 && options[idx]) {
+      options[idx].click?.();
+      highlightField(el);
+      return true;
+    }
+
+    el.dispatchEvent?.(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return false;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Screening Question Identifier Helper
+  // ---------------------------------------------------------------------------
+
+  const assignQuestionId = (el) => {
+    let qid = el.getAttribute?.('data-jc-qid');
+    if (!qid) {
+      qid = el.id || el.name || `jc_q_${++qidCounter}`;
+      el.setAttribute?.('data-jc-qid', qid);
+    }
+    return qid;
+  };
+
+  const isSearchOrFilterControl = (el, hints) => {
+    if (el.type === 'search') return true;
+    return /\b(search|filter|find\s+job|keyword|jump\s+to)\b/i.test(hints.direct) && !/question|why|experience|describe/.test(hints.direct);
+  };
+
+  // ---------------------------------------------------------------------------
+  // Core Field Matchers (ordered specific -> general to prevent collisions)
+  // ---------------------------------------------------------------------------
+
+  const buildTextMatchers = (data, fullName) => [
+    { key: 'first_name', test: /first.*name|given.*name|\bfname\b|forename|legalnametablesection.*first|candidate.*first/i, value: data.first_name },
+    { key: 'last_name', test: /last.*name|family.*name|surname|\blname\b|legalnametablesection.*last|candidate.*last/i, value: data.last_name },
+    { key: 'email', test: /\be[\s-]?mail\b/i, value: data.email },
+    { key: 'phone_cc', test: /country\s*code|dial\s*code|phone.*prefix/i, value: data.phone_country_code },
+    { key: 'phone', test: /phone|mobile|contact.*number|\bcell\b|telephone/i, value: data.phone },
+    { key: 'linkedin', test: /linkedin|\bli\b.*url/i, value: data.linkedin_url },
+    { key: 'github', test: /github|\bgit\b.*url|\bgh\b.*profile/i, value: data.github_url },
+    { key: 'portfolio', test: /portfolio|website|personal.*url|\bblog\b|web.*site/i, value: data.portfolio_url || data.github_url },
+    { key: 'twitter', test: /twitter|x\.com/i, value: data.twitter_url },
+    { key: 'postal', test: /postal|\bzip\b|pincode|pin.*code/i, value: data.postal_code },
+    { key: 'city', test: /\bcity\b|current.*location|location.*city/i, value: data.city || data.location },
+    { key: 'state', test: /\bstate\b|province|\bregion\b/i, value: data.state },
+    { key: 'country', test: /\bcountry\b|nationality/i, value: data.country },
+    { key: 'address', test: /street|mailing.*address|\baddress\b(?!.*e[\s-]?mail)/i, value: data.location },
+    { key: 'school', test: /school|university|college|institution/i, value: data.school },
+    { key: 'degree', test: /\bdegree\b|qualification|study.*level/i, value: data.degree },
+    { key: 'major', test: /\bmajor\b|discipline|field.*study|specialization/i, value: data.major },
+    { key: 'grad_year', test: /grad.*year|end.*date|completion.*year|year.*pass/i, value: data.grad_year },
+    { key: 'gpa', test: /\bgpa\b|\bcgpa\b|\bgrade\b|percentage/i, value: data.gpa },
+    { key: 'current_company', test: /current.*company|recent.*company|\bemployer\b|current.*org/i, value: data.current_company },
+    { key: 'current_title', test: /current.*title|job.*title|designation|current.*role/i, value: data.current_title },
+    { key: 'yoe', test: /years.*exp|total.*exp|work.*exp/i, value: data.years_of_experience },
+    { key: 'notice', test: /notice.*period|availability|available.*start/i, value: data.notice_period },
+    { key: 'expected_salary', test: /expected.*salary|expected.*ctc|desired.*salary|salary.*expectation/i, value: data.expected_salary },
+    { key: 'current_salary', test: /current.*salary|current.*ctc/i, value: data.current_salary },
+    {
+      key: 'full_name',
+      test: /\bfull\s*name\b|\bcandidate\s*name\b|\blegal\s*name\b|\byour\s*name\b|\bname\b/i,
+      guard: (h) => !/company|school|university|refer|employer|friend|recruiter|manager|file|user|project/i.test(h),
+      value: fullName
+    }
+  ];
+
+  const getDropdownTarget = (hints, data) => {
+    const h = `${hints.direct} ${hints.singleFieldContainer}`;
+    if (/country|nationality/i.test(h) && data.country) return { value: data.country, synonyms: null };
+    if (/authoriz|right.*to.*work|eligible.*work/i.test(h) && data.authorized_to_work) {
+      return { value: data.authorized_to_work, synonyms: new RegExp('^' + escRx(data.authorized_to_work), 'i') };
+    }
+    if (/sponsor|visa/i.test(h) && data.requires_sponsorship) {
+      return { value: data.requires_sponsorship, synonyms: new RegExp('^' + escRx(data.requires_sponsorship), 'i') };
+    }
+    if (/gender|sex/i.test(h) && data.gender) {
+      return { value: data.gender, synonyms: new RegExp('^' + escRx(data.gender), 'i') };
+    }
+    if (/veteran/i.test(h) && data.veteran_status) {
+      return { value: data.veteran_status, synonyms: new RegExp(escRx(data.veteran_status), 'i') };
+    }
+    if (/disability/i.test(h) && data.disability_status) {
+      return { value: data.disability_status, synonyms: new RegExp(escRx(data.disability_status), 'i') };
+    }
+    if (/race|ethnicity/i.test(h) && data.race_ethnicity) {
+      return { value: data.race_ethnicity, synonyms: new RegExp(escRx(data.race_ethnicity), 'i') };
+    }
+    if (/hear.*about|source|referral/i.test(h) && data.source) {
+      return { value: data.source, synonyms: new RegExp(escRx(data.source), 'i') };
+    }
+    if (/notice.*period|availability/i.test(h) && data.notice_period) {
+      return { value: data.notice_period, synonyms: /immediate|<.*30|15.*days|1.*month/i };
+    }
+    if (/degree|education.*level/i.test(h) && data.degree) {
+      return { value: data.degree, synonyms: getDegreeSynonyms(data.degree) };
+    }
+    if (/\bstate\b|province/i.test(h) && data.state) return { value: data.state, synonyms: null };
+    if (/\bcity\b/i.test(h) && data.city) return { value: data.city, synonyms: null };
+    return null;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Main Async Auto-Fill Routine
+  // ---------------------------------------------------------------------------
+
+  const executeAutoFill = async (data, overwrite = false) => {
+    if (!data) return { filledCount: 0, resumeAttached: false, customQuestions: [] };
+
+    let filledCount = 0;
+    const customQuestions = [];
+    const seenQEls = new Set();
+    const fullName = data.full_name || `${data.first_name || ''} ${data.last_name || ''}`.trim();
+    const matchers = buildTextMatchers(data, fullName);
+
+    const recordCustomQuestion = (el, hints, fieldType, options = null) => {
+      if (seenQEls.has(el)) return;
+      if (isSearchOrFilterControl(el, hints)) return;
+      if (!hints.label || hints.label.length < 6) return;
+      seenQEls.add(el);
+      const qid = assignQuestionId(el);
+      customQuestions.push({
+        id: qid,
+        label: hints.label,
+        field_type: fieldType,
+        options: options || undefined,
+        element: el
+      });
+    };
+
+    // --- 1. Resume File Auto-Attachment ---
+    const resumeRes = await attachPinnedResume(overwrite);
+    const resumeAttached = !!resumeRes.attached;
+    if (resumeAttached && !resumeRes.alreadyPresent) {
+      filledCount++;
+    }
+
+    // --- 2. Inputs, Textareas, and contenteditable ---
+    const textControls = queryAllDeep(
+      'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, [contenteditable="true"]'
     );
 
-    const customQuestions = [];
+    for (const el of textControls) {
+      if (!isVisible(el) || isSubmitLike(el)) continue;
+      // Skip combobox inputs here (handled by section 4 so we actually click their option!)
+      if (el.getAttribute?.('role') === 'combobox') continue;
 
-    for (const el of textInputs) {
-      if (!overwrite && el.value && el.value.trim().length > 0) continue;
-      const hint = getElementHint(el);
+      const existing = getCurrentValue(el);
+      if (!overwrite && existing.length > 0) continue;
 
-      // Textareas
-      if (el.tagName === 'TEXTAREA') {
-        if (/cover|letter|additional|comment|note|summary/i.test(hint) && data.cover_letter) {
+      const hints = getFieldHints(el);
+      const isTextarea = el.tagName === 'TEXTAREA' || el.isContentEditable || el.getAttribute?.('contenteditable') === 'true';
+
+      if (isTextarea) {
+        const combined = `${hints.direct} ${hints.singleFieldContainer}`;
+        if (/cover|letter|additional\s*(info|comment|note)|summary/i.test(combined) && data.cover_letter) {
           if (setNativeValue(el, data.cover_letter)) filledCount++;
-        } else if (/why.*(join|work|company|interest|us)|motivat|fit/i.test(hint) && (data.why_company_pitch || data.cover_letter)) {
+        } else if (/why.*(join|work|company|interest|us)|motivat|fit/i.test(combined) && (data.why_company_pitch || data.cover_letter)) {
           if (setNativeValue(el, data.why_company_pitch || data.cover_letter)) filledCount++;
         } else {
-          // Unfilled open-ended / screening question eligible for AI solving
-          const questionLabel = (el.closest('label')?.innerText || el.getAttribute('aria-label') || el.placeholder || el.name || 'Question').trim();
-          if (questionLabel.length > 5 && !customQuestions.some(q => q.element === el)) {
-            customQuestions.push({
-              id: el.id || el.name || `ai_q_${customQuestions.length}`,
-              label: questionLabel,
-              field_type: 'textarea',
-              element: el
-            });
-          }
+          recordCustomQuestion(el, hints, 'textarea');
         }
         continue;
       }
 
-      // First Name
-      if (/first.*name|given.*name|fname|forename|legalnametablesection.*first|candidate.*first/i.test(hint)) {
-        if (setNativeValue(el, data.first_name)) filledCount++;
-      }
-      // Last Name
-      else if (/last.*name|family.*name|surname|lname|legalnametablesection.*last|candidate.*last/i.test(hint)) {
-        if (setNativeValue(el, data.last_name)) filledCount++;
-      }
-      // Full Name
-      else if (/\bname\b|full.*name|candidate.*name|legal.*name/i.test(hint) && !/company|school|university|refer|employer|friend|recruiter/i.test(hint)) {
-        if (setNativeValue(el, fullName)) filledCount++;
-      }
-      // Email
-      else if (el.type === 'email' || /email|e-mail/i.test(hint)) {
-        if (setNativeValue(el, data.email)) filledCount++;
-      }
-      // Phone
-      else if (el.type === 'tel' || /phone|mobile|contact.*number|cell|telephone/i.test(hint)) {
-        if (setNativeValue(el, data.phone)) filledCount++;
-      }
-      // Links
-      else if (/linkedin|li.*url/i.test(hint)) {
-        if (setNativeValue(el, data.linkedin_url)) filledCount++;
-      } else if (/github|git.*url|gh.*profile/i.test(hint)) {
-        if (setNativeValue(el, data.github_url)) filledCount++;
-      } else if (/portfolio|website|personal.*url|blog|web.*site/i.test(hint) && !/linkedin|github/i.test(hint)) {
-        if (setNativeValue(el, data.portfolio_url || data.github_url)) filledCount++;
-      } else if (/twitter|x\.com/i.test(hint)) {
-        if (setNativeValue(el, data.twitter_url || '')) filledCount++;
-      }
-      // Location
-      else if (/city|current.*location/i.test(hint)) {
-        if (setNativeValue(el, data.city || data.location)) filledCount++;
-      } else if (/state|province|region/i.test(hint)) {
-        if (setNativeValue(el, data.state || '')) filledCount++;
-      } else if (/postal|zip|pincode|pin.*code/i.test(hint)) {
-        if (setNativeValue(el, data.postal_code || '201301')) filledCount++;
-      } else if (/street|address/i.test(hint) && !/email/i.test(hint)) {
-        if (setNativeValue(el, data.location)) filledCount++;
-      }
-      // Education
-      else if (/school|university|college|institution/i.test(hint)) {
-        if (setNativeValue(el, data.school)) filledCount++;
-      } else if (/degree|qualification|study.*level/i.test(hint)) {
-        if (setNativeValue(el, data.degree)) filledCount++;
-      } else if (/major|discipline|field.*study|specialization/i.test(hint)) {
-        if (setNativeValue(el, data.major)) filledCount++;
-      } else if (/grad.*year|end.*date|completion.*year|year.*pass/i.test(hint)) {
-        if (setNativeValue(el, data.grad_year || '2027')) filledCount++;
-      } else if (/gpa|cgpa|grade|percentage/i.test(hint)) {
-        if (setNativeValue(el, data.gpa || '8.5')) filledCount++;
-      }
-      // Experience & Compensation
-      else if (/current.*company|recent.*company|employer|current.*org/i.test(hint)) {
-        if (setNativeValue(el, data.current_company)) filledCount++;
-      } else if (/current.*title|job.*title|designation|current.*role/i.test(hint)) {
-        if (setNativeValue(el, data.current_title)) filledCount++;
-      } else if (/years.*exp|total.*exp|work.*exp/i.test(hint)) {
-        if (setNativeValue(el, data.years_of_experience || '1')) filledCount++;
-      } else if (/notice.*period|availability|available.*start/i.test(hint)) {
-        if (setNativeValue(el, data.notice_period || 'Immediate / 15 Days')) filledCount++;
-      } else if (/expected.*salary|expected.*ctc|desired.*salary|salary.*expectation/i.test(hint)) {
-        if (setNativeValue(el, data.expected_salary || '12,00,000')) filledCount++;
-      } else if (/current.*salary|current.*ctc/i.test(hint)) {
-        if (setNativeValue(el, data.current_salary || '0')) filledCount++;
-      }
-    }
-
-    // --- 2. Select Dropdowns ---
-    const selects = Array.from(document.querySelectorAll('select'));
-    for (const sel of selects) {
-      const hint = getElementHint(sel);
-      const options = Array.from(sel.options);
-      let matchedIndex = -1;
-
-      if (/country|nationality/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /india/i.test(o.text || o.value));
-      } else if (/authoriz|right.*to.*work|eligible.*work/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /^yes\b|authorized/i.test(o.text || o.value));
-      } else if (/sponsor|visa/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /^no\b|not.*require|will.*not/i.test(o.text || o.value));
-      } else if (/gender|sex/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /^male\b|man/i.test(o.text || o.value));
-        if (matchedIndex === -1) matchedIndex = options.findIndex(o => /decline|prefer.*not/i.test(o.text || o.value));
-      } else if (/veteran/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /not.*veteran|i am not/i.test(o.text || o.value));
-        if (matchedIndex === -1) matchedIndex = options.findIndex(o => /decline/i.test(o.text || o.value));
-      } else if (/disability/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /no.*disability|do not have/i.test(o.text || o.value));
-        if (matchedIndex === -1) matchedIndex = options.findIndex(o => /decline/i.test(o.text || o.value));
-      } else if (/race|ethnicity/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /asian|indian/i.test(o.text || o.value));
-        if (matchedIndex === -1) matchedIndex = options.findIndex(o => /decline|prefer.*not/i.test(o.text || o.value));
-      } else if (/hear.*about|source|referral/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /linkedin|job.*board|company.*site|careers/i.test(o.text || o.value));
-      } else if (/notice.*period|availability/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /immediate|<.*30|15.*days|1.*month/i.test(o.text || o.value));
-      } else if (/degree|education.*level/i.test(hint)) {
-        matchedIndex = options.findIndex(o => /bachelor|undergraduate|b\.tech/i.test(o.text || o.value));
-      }
-
-      if (matchedIndex > 0 && sel.selectedIndex !== matchedIndex) {
-        sel.selectedIndex = matchedIndex;
-        sel.dispatchEvent(new Event('input', { bubbles: true }));
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-        sel.dispatchEvent(new Event('blur', { bubbles: true }));
-        sel.style.outline = '2px solid #10b981';
-        sel.style.backgroundColor = 'rgba(16, 185, 129, 0.08)';
-        filledCount++;
-      }
-    }
-
-    // --- 3. Radio Buttons (Work Auth, Sponsorship, Relocation, 18+) ---
-    const radios = Array.from(document.querySelectorAll('input[type="radio"]'));
-    const radioGroups = {};
-    for (const r of radios) {
-      const key = r.name || r.id;
-      if (!radioGroups[key]) radioGroups[key] = [];
-      radioGroups[key].push(r);
-    }
-
-    for (const key in radioGroups) {
-      const group = radioGroups[key];
-      const groupHint = group.map(r => getElementHint(r)).join(' ');
-      let targetPattern = null;
-
-      if (/authoriz|right.*to.*work|18.*years|relocate|hybrid|consent/i.test(groupHint)) {
-        targetPattern = /^yes\b|authorized|agree/i;
-      } else if (/sponsor|visa|previously.*worked|convicted/i.test(groupHint)) {
-        targetPattern = /^no\b|not.*require|never/i;
-      } else if (/gender|sex/i.test(groupHint)) {
-        targetPattern = /^male\b|man|decline/i;
-      } else if (/veteran/i.test(groupHint)) {
-        targetPattern = /not.*veteran|decline/i;
-      } else if (/disability/i.test(groupHint)) {
-        targetPattern = /no.*disability|decline/i;
-      }
-
-      if (targetPattern) {
-        for (const r of group) {
-          const rHint = getElementHint(r);
-          if (targetPattern.test(rHint) || targetPattern.test(r.value)) {
-            if (!r.checked) {
-              r.checked = true;
-              r.dispatchEvent(new Event('change', { bubbles: true }));
-              r.dispatchEvent(new Event('click', { bubbles: true }));
-              filledCount++;
-            }
+      // Direct type checks for email/tel first
+      let matched = null;
+      if ((el.type || '').toLowerCase() === 'email' && data.email) {
+        matched = { value: data.email };
+      } else if ((el.type || '').toLowerCase() === 'tel' && data.phone && !/country\s*code|dial/i.test(hints.direct)) {
+        matched = { value: data.phone };
+      } else {
+        for (const m of matchers) {
+          if (m.guard && !m.guard(hints.direct || hints.singleFieldContainer)) continue;
+          if (m.test.test(hints.direct)) {
+            matched = m;
             break;
           }
+        }
+        if (!matched && hints.singleFieldContainer) {
+          for (const m of matchers) {
+            if (m.guard && !m.guard(hints.singleFieldContainer)) continue;
+            if (m.test.test(hints.singleFieldContainer)) {
+              matched = m;
+              break;
+            }
+          }
+        }
+      }
+
+      if (matched && matched.value) {
+        if (setNativeValue(el, matched.value)) filledCount++;
+      } else if (!matched && ['text', 'number', 'url', ''].includes((el.type || '').toLowerCase())) {
+        if (hints.label.length >= 8) {
+          recordCustomQuestion(el, hints, (el.type || '').toLowerCase() === 'number' ? 'number' : 'text');
         }
       }
     }
 
-    // --- 4. Consent / Terms Checkboxes ---
-    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]'));
+    // --- 3. Native <select> Dropdowns ---
+    const selects = queryAllDeep('select');
+    for (const sel of selects) {
+      if (!isVisible(sel)) continue;
+      const hints = getFieldHints(sel);
+      const options = Array.from(sel.options || []);
+      const optTexts = options.map((o) => o.text || o.value || '');
+      const target = getDropdownTarget(hints, data);
+
+      if (target) {
+        const idx = findBestOptionIndex(optTexts, target.value, target.synonyms);
+        if (idx >= 0 && sel.selectedIndex !== idx) {
+          sel.selectedIndex = idx;
+          dispatchControlEvents(sel);
+          highlightField(sel);
+          filledCount++;
+        }
+      } else if (sel.selectedIndex <= 0 && optTexts.length > 1 && hints.label.length >= 8) {
+        recordCustomQuestion(sel, hints, 'select', optTexts.filter((t) => t.trim() && !/^(select|choose|--)/i.test(t.trim())));
+      }
+    }
+
+    // --- 4. Custom ARIA Comboboxes & Dropdown Buttons (Greenhouse react-select, Workday, Ashby) ---
+    const customDropdowns = queryAllDeep('[role="combobox"], button[aria-haspopup="listbox"]');
+    for (const dd of customDropdowns) {
+      if (!isVisible(dd) || isSubmitLike(dd)) continue;
+      const hints = getFieldHints(dd);
+      const target = getDropdownTarget(hints, data);
+      if (target) {
+        const ok = await fillCustomDropdown(dd, target.value, target.synonyms, overwrite);
+        if (ok) filledCount++;
+      }
+    }
+
+    // --- 5. Native Radios, ARIA [role="radio"], and Yes/No Buttons (grounded only) ---
+    const radioGroups = new Map();
+    const radios = queryAllDeep('input[type="radio"], [role="radio"]');
+    for (const r of radios) {
+      const groupKey = r.name || r.closest?.('[role="radiogroup"], fieldset') || r;
+      if (!radioGroups.has(groupKey)) radioGroups.set(groupKey, []);
+      radioGroups.get(groupKey).push(r);
+    }
+
+    for (const [groupKey, group] of radioGroups.entries()) {
+      const container = typeof groupKey === 'object' && groupKey !== null && groupKey.nodeType === 1
+        ? groupKey
+        : group[0].closest?.('[role="radiogroup"], fieldset, .application-question, .form-group');
+      const groupHint = [
+        container?.querySelector?.('legend')?.innerText || container?.querySelector?.('label')?.innerText || '',
+        container?.getAttribute?.('aria-label') || '',
+        ...group.map((r) => getDirectLabelText(r))
+      ].join(' ').toLowerCase();
+
+      let targetVal = '';
+      if (/authoriz|right.*to.*work|eligible.*work/i.test(groupHint)) {
+        targetVal = data.authorized_to_work || '';
+      } else if (/sponsor|visa/i.test(groupHint)) {
+        targetVal = data.requires_sponsorship || '';
+      } else if (/gender|sex/i.test(groupHint)) {
+        targetVal = data.gender || '';
+      } else if (/veteran/i.test(groupHint)) {
+        targetVal = data.veteran_status || '';
+      } else if (/disability/i.test(groupHint)) {
+        targetVal = data.disability_status || '';
+      } else if (/race|ethnicity/i.test(groupHint)) {
+        targetVal = data.race_ethnicity || '';
+      }
+
+      if (!targetVal) continue;
+      const targetRx = new RegExp('^' + escRx(targetVal) + '\\b', 'i');
+
+      for (const r of group) {
+        const label = getDirectLabelText(r) || r.value || '';
+        if (targetRx.test(label.trim())) {
+          const isChecked = r.checked || r.getAttribute?.('aria-checked') === 'true';
+          if (!isChecked) {
+            if (r.tagName === 'INPUT') {
+              r.checked = true;
+              r.click?.();
+              dispatchControlEvents(r);
+            } else {
+              r.click?.();
+            }
+            highlightField(r);
+            filledCount++;
+          }
+          break;
+        }
+      }
+    }
+
+    // --- 6. Consent / Terms Checkboxes (never clicks Submit/Apply) ---
+    const checkboxes = queryAllDeep('input[type="checkbox"]');
     for (const cb of checkboxes) {
-      const hint = getElementHint(cb);
-      if (/terms|privacy|consent|agree|acknowledge|certify|declaration/i.test(hint) && !cb.checked) {
+      if (!isVisible(cb) || cb.checked) continue;
+      const hints = getFieldHints(cb);
+      if (/terms|privacy|consent|agree|acknowledge|certify|declaration/i.test(`${hints.direct} ${hints.singleFieldContainer}`)) {
         cb.checked = true;
-        cb.dispatchEvent(new Event('change', { bubbles: true }));
-        cb.dispatchEvent(new Event('click', { bubbles: true }));
+        cb.click?.();
+        dispatchControlEvents(cb);
         filledCount++;
       }
     }
 
-    return { filledCount, customQuestions };
+    lastFilledCount = filledCount;
+    lastResumeAttached = resumeAttached;
+    lastCustomQuestions = customQuestions;
+
+    return { filledCount, resumeAttached, customQuestions };
   };
 
-  // Triggers AI Question Solving for custom/screening questions
-  const solveCustomQuestionsWithAI = async (questions, jobContext, data, onProgress) => {
-    if (!questions || questions.length === 0 || isSolvingAI) return 0;
+  // ---------------------------------------------------------------------------
+  // AI Question Solver (fills text, number, textarea, contenteditable, select)
+  // ---------------------------------------------------------------------------
+
+  const attachBadge = (el, text, color = '#a78bfa', key = 'ai') => {
+    try {
+      const parent = el.parentNode;
+      if (!parent) return;
+      const existing = parent.querySelector?.(`[data-jc-badge="${key}"]`);
+      if (existing) existing.remove();
+      const badge = document.createElement('div');
+      badge.setAttribute('data-jc-badge', key);
+      badge.innerText = text;
+      badge.style.cssText = `font-size:10px;font-weight:700;color:${color};margin-top:2px;font-family:system-ui,sans-serif;`;
+      parent.insertBefore(badge, el.nextSibling);
+    } catch (e) {
+      // noop
+    }
+  };
+
+  const solveCustomQuestionsWithAI = async (questions, jobContext, data) => {
+    const qs = questions && questions.length ? questions : lastCustomQuestions;
+    if (!qs || qs.length === 0 || isSolvingAI) return { solvedCount: 0, needsReviewCount: 0 };
     isSolvingAI = true;
 
     try {
-      if (onProgress) onProgress('Analyzing questions with candidate resume...');
-
       const response = await new Promise((resolve) => {
         chrome.runtime.sendMessage(
           {
@@ -336,18 +873,19 @@
             method: 'POST',
             body: {
               url: window.location.href,
-              company: jobContext.company || data.company,
-              role_title: jobContext.role || data.role_title,
-              job_id: data.job_id,
-              questions: questions.map(q => ({
+              company: jobContext?.company || data?.company || '',
+              role_title: jobContext?.role || data?.role_title || '',
+              job_id: data?.job_id,
+              questions: qs.map((q) => ({
                 id: q.id,
                 label: q.label,
-                field_type: q.field_type
+                field_type: q.field_type || 'textarea',
+                options: q.options || undefined
               }))
             }
           },
           (resp) => {
-            if (chrome.runtime.lastError) {
+            if (chrome.runtime?.lastError) {
               resolve({ success: false, error: chrome.runtime.lastError.message });
             } else {
               resolve(resp);
@@ -361,33 +899,80 @@
       }
 
       const answers = response.data.answers;
-      let aiFilledCount = 0;
+      const needsReview = new Set(response.data.needs_review || []);
+      let solvedCount = 0;
+      let needsReviewCount = 0;
 
-      for (const q of questions) {
+      for (const q of qs) {
         const ans = answers[q.id];
-        if (ans && q.element) {
-          if (setNativeValue(q.element, ans)) {
-            aiFilledCount++;
-            // Attach subtle visual AI badge
-            const badge = document.createElement('div');
-            badge.innerText = '✨ AI Generated';
-            badge.style.cssText = 'font-size:10px;font-weight:700;color:#a78bfa;margin-top:2px;font-family:system-ui,sans-serif;';
-            q.element.parentNode?.insertBefore(badge, q.element.nextSibling);
+        const el = q.element || queryAllDeep(`[data-jc-qid="${q.id}"]`)[0];
+        if (!el) continue;
+
+        if (needsReview.has(q.id)) {
+          needsReviewCount++;
+          highlightField(el, '#f59e0b', 'rgba(245, 158, 11, 0.08)');
+          attachBadge(el, '⚠ Review before submitting', '#f59e0b', 'review');
+          if (ans && !/manual review|answer manually/i.test(ans)) {
+            if (el.tagName === 'SELECT') {
+              const idx = findBestOptionIndex(Array.from(el.options).map((o) => o.text || o.value), ans);
+              if (idx >= 0) {
+                el.selectedIndex = idx;
+                dispatchControlEvents(el);
+                solvedCount++;
+              }
+            } else {
+              if (setNativeValue(el, ans)) solvedCount++;
+            }
           }
+          continue;
+        }
+
+        if (!ans) continue;
+        if (el.tagName === 'SELECT') {
+          const idx = findBestOptionIndex(Array.from(el.options).map((o) => o.text || o.value), ans);
+          if (idx >= 0) {
+            el.selectedIndex = idx;
+            dispatchControlEvents(el);
+            highlightField(el, '#a855f7', 'rgba(168, 85, 247, 0.08)');
+            attachBadge(el, '✨ AI Selected', '#a78bfa', 'ai');
+            solvedCount++;
+          }
+        } else if (setNativeValue(el, ans)) {
+          highlightField(el, '#a855f7', 'rgba(168, 85, 247, 0.08)');
+          attachBadge(el, '✨ AI Generated', '#a78bfa', 'ai');
+          solvedCount++;
         }
       }
 
-      return aiFilledCount;
+      return { solvedCount, needsReviewCount };
     } catch (e) {
       console.error('[JobCopilot] AI Solve Error:', e);
-      return 0;
+      return { solvedCount: 0, needsReviewCount: 0, error: e.message };
     } finally {
       isSolvingAI = false;
     }
   };
 
-  // Mounts or updates the interactive floating HUD pill matching the dark luxury design system
-  const mountHudWidget = (data, initialFilled, customQuestions = []) => {
+  // ---------------------------------------------------------------------------
+  // HUD Rendering & Multi-Step / Iframe Lifecycle
+  // ---------------------------------------------------------------------------
+
+  const shouldMountHudInFrame = (formFieldCount) => {
+    if (window === window.top) return true;
+    try {
+      // Same-origin iframe: let top frame own the HUD
+      void window.top.document;
+      return false;
+    } catch (e) {
+      // Cross-origin ATS iframe (e.g. embedded Greenhouse/Lever): mount HUD only if this frame holds form controls
+      return formFieldCount > 0;
+    }
+  };
+
+  const mountHudWidget = (data, initialFilled, customQuestions = [], resumeAttached = false) => {
+    const formCount = queryAllDeep(FILLABLE_SELECTOR).length + queryAllDeep('input[type="file"]').length;
+    if (!shouldMountHudInFrame(formCount)) return;
+
     let hud = document.getElementById('jobcopilot-autofill-hud');
     const jobContext = detectPageJobContext();
     const companyDisplay = jobContext.company || data?.company || 'Application';
@@ -397,106 +982,84 @@
       hud.id = 'jobcopilot-autofill-hud';
       hud.style.cssText =
         'position:fixed;bottom:24px;right:24px;z-index:2147483647;background:rgba(10,11,15,0.92);color:#F3EFE7;border:1px solid rgba(255,255,255,0.14);border-radius:9999px;padding:6px 10px 6px 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,0.75),0 0 0 1px rgba(255,255,255,0.06),inset 0 1px 0 rgba(255,255,255,0.1);display:flex;align-items:center;gap:12px;transition:all 0.25s cubic-bezier(0.16,1,0.3,1);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px);-webkit-font-smoothing:antialiased;';
-      document.body.appendChild(hud);
+      document.body?.appendChild(hud);
     }
 
     hud.innerHTML = '';
 
-    // Status area
+    const safeCompanyDisplay = escapeHtml((companyDisplay || '').slice(0, 16));
+    const statusParts = [];
+    if (initialFilled > 0) statusParts.push(`Filled ${initialFilled}`);
+    if (resumeAttached) statusParts.push('📎 Resume');
+    const statusLabel = statusParts.length > 0 ? statusParts.join(' · ') : 'Page Analyzed · Ready';
+    const dotColor = initialFilled > 0 || resumeAttached ? '#5EEAA8' : '#8C97FF';
+
     const statusDiv = document.createElement('div');
     statusDiv.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:145px;';
     statusDiv.innerHTML = `
       <div style="display:flex;align-items:center;gap:6px;">
         <div style="width:20px;height:20px;border-radius:6px;background:#F3EFE7;color:#0A0A0C;font-weight:800;font-size:10px;display:flex;align-items:center;justify-content:center;letter-spacing:-0.03em;font-family:ui-monospace,monospace;">JC</div>
         <span style="font-weight:700;color:#F3EFE7;letter-spacing:-0.02em;font-size:12px;">jobcopilot</span>
-        <span style="font-size:10px;padding:1px 7px;border-radius:999px;background:rgba(140,151,255,0.12);color:#8C97FF;border:1px solid rgba(140,151,255,0.3);font-family:ui-monospace,monospace;font-weight:600;text-transform:uppercase;">${companyDisplay.slice(0, 16)}</span>
+        <span style="font-size:10px;padding:1px 7px;border-radius:999px;background:rgba(140,151,255,0.12);color:#8C97FF;border:1px solid rgba(140,151,255,0.3);font-family:ui-monospace,monospace;font-weight:600;text-transform:uppercase;">${safeCompanyDisplay}</span>
       </div>
       <div id="jobcopilot-hud-status" style="display:flex;align-items:center;gap:5px;font-size:11px;font-family:ui-monospace,monospace;">
-        ${
-          initialFilled > 0
-            ? `<span style="width:6px;height:6px;border-radius:50%;background:#5EEAA8;box-shadow:0 0 6px #5EEAA8;"></span><span style="color:#5EEAA8;font-weight:600;">Filled ${initialFilled} field(s)</span>`
-            : `<span style="width:6px;height:6px;border-radius:50%;background:#8C97FF;"></span><span style="color:#A8A59D;">Page Analyzed · Ready</span>`
-        }
+        <span style="width:6px;height:6px;border-radius:50%;background:${dotColor};box-shadow:0 0 6px ${dotColor};"></span>
+        <span style="color:${dotColor};font-weight:600;">${escapeHtml(statusLabel)}</span>
       </div>
     `;
 
-    // Action 1: Re-scan / Auto-Fill
     const fillBtn = document.createElement('button');
     fillBtn.type = 'button';
     fillBtn.innerText = initialFilled > 0 ? '⚡ Re-Fill Form' : '⚡ Auto-Fill Form';
     fillBtn.style.cssText =
-      'background:#F3EFE7;color:#0A0A0C;border:none;border-radius:999px;padding:7px 15px;font-weight:600;font-size:11px;cursor:pointer;white-space:nowrap;transition:all 0.2s cubic-bezier(0.16,1,0.3,1);box-shadow:0 2px 8px rgba(0,0,0,0.35);font-family:inherit;display:inline-flex;align-items:center;gap:4px;';
-    fillBtn.onmouseenter = () => {
-      fillBtn.style.background = '#FFFFFF';
-      fillBtn.style.transform = 'translateY(-1px)';
-      fillBtn.style.boxShadow = '0 4px 12px rgba(255,255,255,0.2)';
-    };
-    fillBtn.onmouseleave = () => {
-      fillBtn.style.background = '#F3EFE7';
-      fillBtn.style.transform = 'none';
-      fillBtn.style.boxShadow = '0 2px 8px rgba(0,0,0,0.35)';
-    };
-    fillBtn.onclick = () => {
-      const res = executeAutoFill(data, true);
-      const statusContainer = document.getElementById('jobcopilot-hud-status');
-      if (statusContainer) {
-        statusContainer.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#5EEAA8;box-shadow:0 0 6px #5EEAA8;"></span><span style="color:#5EEAA8;font-weight:600;">Filled ${res.filledCount} field(s)</span>`;
-      }
+      'background:#F3EFE7;color:#0A0A0C;border:none;border-radius:999px;padding:7px 15px;font-weight:600;font-size:11px;cursor:pointer;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);font-family:inherit;display:inline-flex;align-items:center;gap:4px;';
+
+    const aiBtn = document.createElement('button');
+    aiBtn.type = 'button';
+    aiBtn.innerText = `✨ AI Answer (${customQuestions.length})`;
+    aiBtn.style.cssText = `background:rgba(140,151,255,0.14);color:#C9CCFF;border:1px solid rgba(140,151,255,0.35);border-radius:999px;padding:7px 13px;font-weight:600;font-size:11px;cursor:pointer;white-space:nowrap;display:${customQuestions.length > 0 ? 'inline-flex' : 'none'};align-items:center;gap:4px;font-family:inherit;`;
+
+    fillBtn.onclick = async () => {
+      fillBtn.disabled = true;
+      const res = await executeAutoFill(data, true);
+      fillBtn.disabled = false;
       fillBtn.innerText = '⚡ Re-Fill Form';
-      if (res.customQuestions.length > 0 && aiBtn) {
+      const sc = document.getElementById('jobcopilot-hud-status');
+      if (sc) {
+        const msg = `Filled ${res.filledCount}${res.resumeAttached ? ' · 📎 Resume' : ''}`;
+        sc.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#5EEAA8;box-shadow:0 0 6px #5EEAA8;"></span><span style="color:#5EEAA8;font-weight:600;">${escapeHtml(msg)}</span>`;
+      }
+      if (res.customQuestions.length > 0) {
         aiBtn.style.display = 'inline-flex';
+        aiBtn.disabled = false;
         aiBtn.innerText = `✨ AI Answer (${res.customQuestions.length})`;
       }
     };
 
-    // Action 2: AI Solve Custom Questions (if any open textareas exist)
-    const aiBtn = document.createElement('button');
-    aiBtn.type = 'button';
-    aiBtn.innerText = `✨ AI Answer (${customQuestions.length})`;
-    aiBtn.style.cssText = `background:rgba(140,151,255,0.14);color:#C9CCFF;border:1px solid rgba(140,151,255,0.35);border-radius:999px;padding:7px 13px;font-weight:600;font-size:11px;cursor:pointer;white-space:nowrap;display:${customQuestions.length > 0 ? 'inline-flex' : 'none'};align-items:center;gap:4px;font-family:inherit;transition:all 0.2s;`;
-    aiBtn.onmouseenter = () => {
-      aiBtn.style.background = 'rgba(140,151,255,0.24)';
-      aiBtn.style.transform = 'translateY(-1px)';
-    };
-    aiBtn.onmouseleave = () => {
-      aiBtn.style.background = 'rgba(140,151,255,0.14)';
-      aiBtn.style.transform = 'none';
-    };
     aiBtn.onclick = async () => {
       aiBtn.disabled = true;
       aiBtn.innerText = '✨ Generating...';
-      const statusContainer = document.getElementById('jobcopilot-hud-status');
-      if (statusContainer) {
-        statusContainer.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#8C97FF;animation:pulse 1.5s infinite;"></span><span style="color:#C9CCFF;">AI drafting from resume...</span>`;
+      const sc = document.getElementById('jobcopilot-hud-status');
+      if (sc) {
+        sc.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#8C97FF;"></span><span style="color:#C9CCFF;">AI drafting from resume...</span>`;
       }
-
-      const aiCount = await solveCustomQuestionsWithAI(customQuestions, jobContext, data);
-      if (statusContainer) {
-        statusContainer.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#5EEAA8;box-shadow:0 0 6px #5EEAA8;"></span><span style="color:#5EEAA8;font-weight:600;">Solved ${aiCount} question(s)</span>`;
+      const out = await solveCustomQuestionsWithAI(lastCustomQuestions, jobContext, data);
+      if (sc) {
+        const msg = `Solved ${out.solvedCount}${out.needsReviewCount ? ` · ⚠ ${out.needsReviewCount} to review` : ''}`;
+        sc.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#5EEAA8;box-shadow:0 0 6px #5EEAA8;"></span><span style="color:#5EEAA8;font-weight:600;">${escapeHtml(msg)}</span>`;
       }
-      aiBtn.innerText = `✓ Done (${aiCount})`;
+      aiBtn.innerText = `✓ Done (${out.solvedCount})`;
       setTimeout(() => {
         aiBtn.style.display = 'none';
       }, 3000);
     };
 
-    // Close button
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.innerText = '×';
     closeBtn.title = 'Dismiss Copilot HUD';
     closeBtn.style.cssText =
-      'width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#A8A59D;font-size:14px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;line-height:1;transition:all 0.15s;padding:0;';
-    closeBtn.onmouseenter = () => {
-      closeBtn.style.background = 'rgba(255,255,255,0.12)';
-      closeBtn.style.color = '#F3EFE7';
-      closeBtn.style.borderColor = 'rgba(255,255,255,0.2)';
-    };
-    closeBtn.onmouseleave = () => {
-      closeBtn.style.background = 'rgba(255,255,255,0.06)';
-      closeBtn.style.color = '#A8A59D';
-      closeBtn.style.borderColor = 'rgba(255,255,255,0.1)';
-    };
+      'width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#A8A59D;font-size:14px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;line-height:1;padding:0;';
     closeBtn.onclick = () => hud.remove();
 
     hud.appendChild(statusDiv);
@@ -505,40 +1068,117 @@
     hud.appendChild(closeBtn);
   };
 
-  // Main execution on page load
-  try {
-    const response = await new Promise((resolve) => {
-      chrome.runtime.sendMessage(
-        {
-          action: 'fetchBackend',
-          url: `/api/auto-apply/data?url=${encodeURIComponent(window.location.href)}`
-        },
-        (resp) => {
-          if (chrome.runtime.lastError) {
-            resolve({ success: false, error: chrome.runtime.lastError.message });
-          } else {
-            resolve(resp);
-          }
-        }
-      );
-    });
-
-    if (response && response.success && response.data && response.data.enabled) {
-      cachedData = response.data;
-      const { filledCount, customQuestions } = executeAutoFill(cachedData, false);
-      mountHudWidget(cachedData, filledCount, customQuestions);
+  const runFullCycle = async (data, overwrite = false) => {
+    if (isRunningCycle) {
+      return { filledCount: lastFilledCount, resumeAttached: lastResumeAttached, customQuestionsCount: lastCustomQuestions.length };
     }
-  } catch (err) {
-    console.error('[JobCopilot] Auto-Apply initialization error:', err);
+    isRunningCycle = true;
+    try {
+      const payload = data || cachedData;
+      if (data) cachedData = data;
+      const res = await executeAutoFill(payload, overwrite);
+      mountHudWidget(payload, res.filledCount, res.customQuestions, res.resumeAttached);
+      return {
+        filledCount: res.filledCount,
+        resumeAttached: res.resumeAttached,
+        customQuestionsCount: res.customQuestions.length
+      };
+    } finally {
+      isRunningCycle = false;
+    }
+  };
+
+  const solveAllCustomQuestions = async (data) => {
+    const payload = data || cachedData;
+    const jobContext = detectPageJobContext();
+    return solveCustomQuestionsWithAI(lastCustomQuestions, jobContext, payload);
+  };
+
+  // Expose unified global engine hook for popup.js delegation across all frames & sites
+  window.__JOBCOPILOT_ENGINE__ = {
+    executeAutoFill,
+    solveCustomQuestionsWithAI,
+    solveAllCustomQuestions,
+    runFullCycle,
+    getState: () => ({
+      filledCount: lastFilledCount,
+      resumeAttached: lastResumeAttached,
+      customQuestionsCount: lastCustomQuestions.length
+    })
+  };
+
+  // Listen for manual triggers from popup
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg.action === 'triggerAutoFillNow') {
+        runFullCycle(msg.data || cachedData, true).then((out) => sendResponse({ success: true, ...out }));
+        return true;
+      }
+      if (msg.action === 'solveCustomQuestionsNow') {
+        solveAllCustomQuestions(msg.data || cachedData).then((out) => sendResponse({ success: true, ...out }));
+        return true;
+      }
+      if (msg.action === 'getAutoFillState') {
+        sendResponse({ success: true, ...window.__JOBCOPILOT_ENGINE__.getState() });
+        return true;
+      }
+    });
   }
 
-  // Listen for manual triggers from the extension popup
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg.action === 'triggerAutoFillNow') {
-      const payload = msg.data || cachedData;
-      const { filledCount, customQuestions } = executeAutoFill(payload, true);
-      if (payload) mountHudWidget(payload, filledCount, customQuestions);
-      sendResponse({ success: true, filledCount, customQuestionsCount: customQuestions.length });
-    }
-  });
+  // Automatic initialization on ATS pages (skip banned aggregator domains)
+  if (!isBanned && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+    (async () => {
+      try {
+        const response = await new Promise((resolve) => {
+          chrome.runtime.sendMessage(
+            {
+              action: 'fetchBackend',
+              url: `/api/auto-apply/data?url=${encodeURIComponent(window.location.href)}`
+            },
+            (resp) => {
+              if (chrome.runtime?.lastError) {
+                resolve({ success: false, error: chrome.runtime.lastError.message });
+              } else {
+                resolve(resp);
+              }
+            }
+          );
+        });
+
+        if (response && response.success && response.data && response.data.enabled) {
+          cachedData = response.data;
+          await runFullCycle(cachedData, false);
+
+          // SPA delayed retries for late-mounting React/Workday/Ashby forms
+          setTimeout(() => {
+            if (cachedData) runFullCycle(cachedData, false);
+          }, 800);
+          setTimeout(() => {
+            if (cachedData) runFullCycle(cachedData, false);
+          }, 2200);
+
+          // Debounced MutationObserver for multi-step ATS wizards
+          if (typeof MutationObserver !== 'undefined' && document.body) {
+            let mutTimer = null;
+            const obs = new MutationObserver((mutations) => {
+              if (!cachedData || isRunningCycle || isSolvingAI) return;
+              const addedFormNode = mutations.some((m) =>
+                Array.from(m.addedNodes || []).some(
+                  (n) => n.nodeType === 1 && (n.matches?.(FILLABLE_SELECTOR) || n.querySelector?.(FILLABLE_SELECTOR))
+                )
+              );
+              if (!addedFormNode) return;
+              clearTimeout(mutTimer);
+              mutTimer = setTimeout(() => {
+                runFullCycle(cachedData, false);
+              }, 750);
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+          }
+        }
+      } catch (err) {
+        console.error('[JobCopilot] Auto-Apply v3 initialization error:', err);
+      }
+    })();
+  }
 })();

@@ -1,0 +1,280 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobCopilot - Flowcharts</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#050507;color:#F3EFE7;font-family:Inter,system-ui,Segoe UI,sans-serif;padding:24px}
+  h1{font-size:22px;margin:0 0 4px;font-weight:600}
+  .sub{color:#A8A59D;font-size:13px;margin-bottom:18px}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .tab{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);color:#C9C6BE;padding:8px 16px;border-radius:999px;font-size:13px;cursor:pointer}
+  .tab:hover{background:rgba(255,255,255,.1)}
+  .tab.on{background:#F3EFE7;color:#0A0A0C;border-color:#F3EFE7;font-weight:600}
+  .panel{display:none;background:#0A0B0F;border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:16px;overflow:auto}
+  .panel.on{display:block}
+  .desc{color:#A8A59D;font-size:13px;margin:0 0 12px}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:#A8A59D;margin-top:12px}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-2px}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .nd rect,.nd polygon,.nd ellipse{stroke-width:1.4}
+  .nd text{font-size:13px;fill:#F3EFE7;text-anchor:middle;dominant-baseline:middle}
+  .nd .t1{font-weight:600}
+  .nd .t2{font-size:11.5px;fill:#C9C6BE}
+  .ed{fill:none;stroke:#8C97FF;stroke-width:1.6;opacity:.85}
+  .ed.d{stroke-dasharray:6 5;stroke:#8E8C86}
+  .ed.r{stroke:#FF6B8B}
+  .ed.g{stroke:#5EEAA8}
+  .el{font-size:11.5px;fill:#D8D4CA;text-anchor:middle;paint-order:stroke;stroke:#0A0B0F;stroke-width:5px}
+  .lane{fill:rgba(255,255,255,.025);stroke:rgba(255,255,255,.07);stroke-dasharray:3 4}
+  .lane-t{font-size:11px;fill:#8E8C86;letter-spacing:.12em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<h1>JobCopilot - Flowcharts</h1>
+<div class="sub">Built from the actual code: backend/main.py routers, app/services, llm_client.py, and the Next.js pages.</div>
+
+<div class="tabs" id="tabs"></div>
+<div id="panels"></div>
+
+<script>
+const C = {
+  client:['#1B2150','#8C97FF'], gate:['#2A1B4D','#B79CFF'], router:['#14233A','#5CB6FF'],
+  svc:['#0F2B24','#5EEAA8'], ai:['#33260F','#FFC861'], ext:['#2B1520','#FF6B8B'],
+  data:['#14262B','#4FD1E0'], term:['#1E1E24','#C9C6BE'], dec:['#33260F','#FFC861'],
+  bad:['#331418','#FF6B8B'], good:['#0F2B24','#5EEAA8']
+};
+const NS='http://www.w3.org/2000/svg';
+function el(n,a={},p){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e}
+
+function draw(spec){
+  const W=spec.w,H=spec.h;
+  const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,width:W,height:H});
+  const defs=el('defs',{},svg);
+  [['m1','#8C97FF'],['m2','#8E8C86'],['m3','#FF6B8B'],['m4','#5EEAA8']].forEach(([id,c])=>{
+    const m=el('marker',{id:id+spec.id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},defs);
+    el('path',{d:'M0 0L10 5L0 10z',fill:c},m);
+  });
+  (spec.lanes||[]).forEach(l=>{
+    el('rect',{x:l.x,y:l.y,width:l.w,height:l.h,rx:14,class:'lane'},svg);
+    const t=el('text',{x:l.x+14,y:l.y+18,class:'lane-t'},svg);t.textContent=l.t;
+  });
+  const N={};spec.nodes.forEach(n=>N[n.id]=n);
+  const eg=el('g',{},svg), ng=el('g',{},svg);
+  spec.nodes.forEach(n=>{
+    const [fill,stroke]=C[n.c||'svc'];
+    const g=el('g',{class:'nd'},ng);
+    const cx=n.x+n.w/2, cy=n.y+n.h/2;
+    if(n.s==='dec'){
+      el('polygon',{points:`${cx},${n.y} ${n.x+n.w},${cy} ${cx},${n.y+n.h} ${n.x},${cy}`,fill,stroke},g);
+    } else if(n.s==='pill'){
+      el('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:n.h/2,fill,stroke},g);
+    } else {
+      el('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:12,fill,stroke},g);
+    }
+    const lines=n.t.split('\n');
+    const lh=16, y0=cy-(lines.length-1)*lh/2;
+    lines.forEach((ln,i)=>{
+      const t=el('text',{x:cx,y:y0+i*lh,class:i===0?'t1':'t2'},g);t.textContent=ln;
+    });
+  });
+  function anchor(a,b){
+    const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
+    const dx=bx-ax,dy=by-ay;
+    if(Math.abs(dy)*0.9>=Math.abs(dx)*0.35 && !(Math.abs(dx)>Math.abs(dy)*2.5)){
+      const down=dy>0;
+      return {sx:ax,sy:down?a.y+a.h:a.y,ex:bx,ey:down?b.y:b.y+b.h,v:true,down};
+    }
+    const right=dx>0;
+    return {sx:right?a.x+a.w:a.x,sy:ay,ex:right?b.x:b.x+b.w,ey:by,v:false,right};
+  }
+  spec.edges.forEach(e=>{
+    const a=N[e[0]],b=N[e[1]],opt=e[3]||{};
+    let p=anchor(a,b);
+    if(opt.side==='h'){const ax=a.x+a.w/2,bx=b.x+b.w/2;const right=bx>ax;p={sx:right?a.x+a.w:a.x,sy:a.y+a.h/2,ex:right?b.x:b.x+b.w,ey:b.y+b.h/2,v:false,right}}
+    if(opt.side==='v'){const down=(b.y>a.y);p={sx:a.x+a.w/2,sy:down?a.y+a.h:a.y,ex:b.x+b.w/2,ey:down?b.y:b.y+b.h,v:true,down}}
+    let d,mx,my;
+    if(p.v){
+      const o=(p.ey-p.sy)/2;
+      d=`M${p.sx} ${p.sy} C${p.sx} ${p.sy+o},${p.ex} ${p.ey-o},${p.ex} ${p.ey}`;
+      mx=(p.sx+p.ex)/2;my=(p.sy+p.ey)/2;
+    } else {
+      const o=(p.ex-p.sx)/2;
+      d=`M${p.sx} ${p.sy} C${p.sx+o} ${p.sy},${p.ex-o} ${p.ey},${p.ex} ${p.ey}`;
+      mx=(p.sx+p.ex)/2;my=(p.sy+p.ey)/2;
+    }
+    const cls='ed'+(opt.k?' '+opt.k:'');
+    const mk={'':'m1',d:'m2',r:'m3',g:'m4'}[opt.k||''];
+    el('path',{d,class:cls,'marker-end':`url(#${mk}${spec.id})`},eg);
+    if(e[2]){const t=el('text',{x:mx+(opt.dx||0),y:my+(opt.dy||0)-2,class:'el'},eg);t.textContent=e[2]}
+  });
+  return svg;
+}
+
+const diagrams=[];
+
+/* ---------- 1. SYSTEM ARCHITECTURE ---------- */
+diagrams.push({
+ id:'sys',title:'System architecture',
+ desc:'Who talks to whom. Solid = request / data flow, dashed = auth check or failover.',
+ legend:[['client','Clients'],['gate','Gateway'],['router','API routers'],['svc','Services'],['ai','LLM layer'],['data','Database'],['ext','External sites']],
+ w:1180,h:800,
+ lanes:[
+  {x:10,y:5,w:1160,h:100,t:'1  Clients'},
+  {x:10,y:115,w:1160,h:100,t:'2  Gateway'},
+  {x:10,y:225,w:1160,h:100,t:'3  API routers (/api)'},
+  {x:10,y:335,w:1160,h:130,t:'4  Services'},
+  {x:10,y:475,w:1160,h:100,t:'5  LLM client'},
+  {x:10,y:585,w:1160,h:200,t:'6  Data and external'}
+ ],
+ nodes:[
+  {id:'web',x:210,y:35,w:320,h:58,c:'client',t:'Next.js 16 web app\nFeed · Studio · Digest · Tracker · Vault · Coach'},
+  {id:'ext',x:580,y:35,w:300,h:58,c:'client',t:'Chrome extension (MV3)\ncapture.js · auto_apply.js · popup'},
+  {id:'mw',x:210,y:145,w:670,h:56,c:'gate',t:'FastAPI gateway (main.py)\nCORS · Clerk JWT auth · SlowAPI rate limit'},
+  {id:'clerk',x:960,y:145,w:190,h:56,c:'gate',t:'Clerk\nsign-in · JWT'},
+  {id:'r1',x:210,y:255,w:170,h:56,c:'router',t:'jobs · applications\ncompanies · research'},
+  {id:'r2',x:400,y:255,w:170,h:56,c:'router',t:'resumes · profile'},
+  {id:'r3',x:590,y:255,w:170,h:56,c:'router',t:'inbox'},
+  {id:'r4',x:780,y:255,w:170,h:56,c:'router',t:'auto-apply'},
+  {id:'r5',x:970,y:255,w:180,h:56,c:'router',t:'chat · coach'},
+  {id:'s0',x:20,y:375,w:170,h:70,c:'svc',t:'Scheduler\nAPScheduler cron'},
+  {id:'s1',x:210,y:375,w:170,h:70,c:'svc',t:'Scrapers\nplaywright · job_fetcher\ncareers_resolver'},
+  {id:'s2',x:400,y:375,w:170,h:70,c:'svc',t:'Scoring and tailoring\njd_parser · match_scorer\ntailor · docx_generator'},
+  {id:'s3',x:590,y:375,w:170,h:70,c:'svc',t:'Inbox pipeline\ninbox_processor\nlead_resolver'},
+  {id:'s4',x:780,y:375,w:170,h:70,c:'svc',t:'Auto-apply agent\nhermes_agent\nautofill packet'},
+  {id:'s5',x:970,y:375,w:180,h:70,c:'svc',t:'Coach engine\nSSE streaming chat'},
+  {id:'llm',x:620,y:505,w:530,h:50,c:'ai',t:'llm_client - Gemini models first, then Groq, then optional Ollama'},
+  {id:'db',x:20,y:640,w:260,h:90,c:'data',t:'Supabase Postgres\njobs · job_analyses · applications\nresume_versions · chat_threads'},
+  {id:'ats',x:310,y:640,w:230,h:90,c:'ext',t:'ATS and careers sites\nGreenhouse · Lever\nWorkday · Ashby'},
+  {id:'gem',x:580,y:640,w:210,h:90,c:'ai',t:'Google Gemini\nprimary models'},
+  {id:'grq',x:820,y:640,w:200,h:90,c:'ai',t:'Groq\nfallback models'}
+ ],
+ edges:[
+  ['web','mw','Bearer JWT'],['ext','mw','Bearer JWT'],
+  ['mw','clerk','verify token',{k:'d',side:'h'}],
+  ['mw','r1',null,{side:'v'}],['mw','r2',null,{side:'v'}],['mw','r3',null,{side:'v'}],['mw','r4',null,{side:'v'}],['mw','r5',null,{side:'v'}],
+  ['r1','s1'],['r1','s2'],['r2','s2'],['r3','s3'],['r4','s4'],['r5','s5'],
+  ['s0','s1',null,{side:'h'}],
+  ['s2','llm'],['s3','llm'],['s4','llm'],['s5','llm'],
+  ['llm','gem'],['llm','grq','on 429 / outage',{k:'d'}],
+  ['s1','ats'],['s1','db',null,{k:'g'}],['s2','db',null,{k:'g'}]
+ ]
+});
+
+/* ---------- 2. INGESTION + SCORING ---------- */
+diagrams.push({
+ id:'ing',title:'Job ingestion and scoring',
+ desc:'From a pasted link or scraped board to a scored card in the Jobs Feed.',
+ legend:[['term','Start / end'],['svc','Process'],['dec','Decision'],['ai','LLM step'],['bad','Rejected / skipped'],['data','Stored']],
+ w:1000,h:1330,lanes:[],
+ nodes:[
+  {id:'a',x:300,y:15,w:400,h:64,s:'pill',c:'term',t:'Lead arrives\nURL · pasted JD · screenshot · ATS board · WhatsApp'},
+  {id:'b',x:340,y:115,w:320,h:56,c:'svc',t:'SSRF guard\nvalidate_safe_url blocks private IPs'},
+  {id:'c',x:380,y:205,w:240,h:100,s:'dec',c:'dec',t:'URL safe?'},
+  {id:'c2',x:730,y:227,w:220,h:56,c:'bad',t:'Reject request\nHTTP 400'},
+  {id:'d',x:340,y:345,w:320,h:60,c:'svc',t:'Extract text\nscrape page · OCR image · read PDF'},
+  {id:'e',x:340,y:445,w:320,h:70,c:'svc',t:'jd_parser\ntitle · company · skills · seniority\npay · CGPA cutoff · deadline'},
+  {id:'f',x:380,y:555,w:240,h:100,s:'dec',c:'dec',t:'Already stored?'},
+  {id:'f2',x:730,y:577,w:220,h:56,c:'term',t:'Return existing job'},
+  {id:'g',x:340,y:695,w:320,h:56,c:'data',t:'Save to Supabase\njobs table'},
+  {id:'h',x:370,y:790,w:260,h:110,s:'dec',c:'dec',t:'Bulk ATS sync?\n(skip_analysis)'},
+  {id:'h2',x:730,y:815,w:240,h:60,c:'bad',t:'Store raw only\nscore lazily when user opens job'},
+  {id:'i',x:340,y:945,w:320,h:60,c:'ai',t:'match_scorer\ncompare with primary resume'},
+  {id:'j',x:340,y:1045,w:320,h:60,c:'ai',t:'llm_client chain\nGemini → Groq (on rate limit)'},
+  {id:'k',x:340,y:1145,w:320,h:60,c:'data',t:'Save job_analyses\nscore · verdict · matched / missing skills'},
+  {id:'l',x:300,y:1245,w:400,h:60,s:'pill',c:'good',t:'Scored card in Jobs Feed\nfilters · read/unread · Studio view'}
+ ],
+ edges:[
+  ['a','b'],['b','c'],['c','c2','no',{k:'r',side:'h'}],['c','d','yes',{k:'g'}],
+  ['d','e'],['e','f'],['f','f2','yes',{side:'h'}],['f','g','no'],
+  ['g','h'],['h','h2','yes',{side:'h'}],['h','i','no'],
+  ['i','j'],['j','k'],['k','l']
+ ]
+});
+
+/* ---------- 3. AUTO-FILL ---------- */
+diagrams.push({
+ id:'af',title:'1-click auto-fill',
+ desc:'What happens when you press 1-Click Auto-Fill. Nothing is auto-submitted: you review and submit.',
+ legend:[['term','Start / end'],['svc','Backend'],['client','Frontend / extension'],['dec','Decision'],['data','Stored']],
+ w:1000,h:1130,lanes:[],
+ nodes:[
+  {id:'a',x:300,y:15,w:400,h:64,s:'pill',c:'term',t:'Click 1-Click Auto-Fill\nFeed card · Inspector · Studio · Digest'},
+  {id:'b',x:340,y:115,w:320,h:60,c:'svc',t:'GET /api/auto-apply/data\nCurrent user from Clerk JWT'},
+  {id:'c',x:340,y:215,w:320,h:80,c:'svc',t:'build_autofill_packet\nprofile + recommended resume\ntailored pitch / cover letter'},
+  {id:'d',x:340,y:335,w:320,h:60,c:'client',t:'AutoFillModal opens\nfields · skills · pitch · script'},
+  {id:'e',x:370,y:435,w:260,h:100,s:'dec',c:'dec',t:'How to apply?'},
+  {id:'f',x:40,y:590,w:290,h:70,c:'client',t:'Copy individual fields\nor copy the universal JS snippet'},
+  {id:'g',x:370,y:590,w:260,h:70,c:'client',t:'Open portal and run extension\nauto_apply.js maps form fields'},
+  {id:'h',x:670,y:590,w:290,h:70,c:'svc',t:'POST /api/auto-apply/solve-questions\nLLM drafts answers to open questions'},
+  {id:'i',x:340,y:710,w:320,h:60,c:'client',t:'Fields filled in the form\n(Greenhouse · Lever · Workday · Ashby)'},
+  {id:'j',x:370,y:810,w:260,h:100,s:'dec',c:'dec',t:'You review and\nsubmit?'},
+  {id:'j2',x:730,y:832,w:220,h:56,c:'bad',t:'Nothing submitted\nyou can retry'},
+  {id:'k',x:340,y:955,w:320,h:60,c:'data',t:'Mark Applied\napplications table / Tracker'},
+  {id:'l',x:300,y:1055,w:400,h:56,s:'pill',c:'good',t:'Tracker board updated'}
+ ],
+ edges:[
+  ['a','b'],['b','c'],['c','d'],['d','e'],
+  ['e','f','manual',{side:'h'}],['e','g','extension',{k:'g'}],['e','h','questions',{side:'h'}],
+  ['f','i',null,{k:'d'}],['g','i'],['h','i',null,{k:'d'}],
+  ['i','j'],['j','j2','no',{k:'r',side:'h'}],['j','k','yes',{k:'g'}],['k','l']
+ ]
+});
+
+/* ---------- 4. REQUEST LIFECYCLE + LLM FALLBACK ---------- */
+diagrams.push({
+ id:'req',title:'Request lifecycle and LLM fallback',
+ desc:'How a signed-in request is authenticated and scoped, and how the model chain recovers from rate limits.',
+ legend:[['client','Browser'],['gate','Auth / limits'],['svc','Backend'],['data','Database'],['ai','LLM'],['bad','Failure']],
+ w:1180,h:760,
+ lanes:[
+  {x:10,y:5,w:1160,h:360,t:'A  Request lifecycle'},
+  {x:10,y:385,w:1160,h:365,t:'B  LLM fallback chain (llm_client.py)'}
+ ],
+ nodes:[
+  {id:'a',x:30,y:60,w:170,h:60,c:'client',t:'Browser\nTanStack Query call'},
+  {id:'b',x:240,y:60,w:170,h:60,c:'client',t:'useApiClient\nattaches Clerk token'},
+  {id:'c',x:450,y:60,w:170,h:60,c:'gate',t:'Auth middleware\nverify JWT with Clerk'},
+  {id:'c2',x:450,y:190,w:170,h:56,c:'bad',t:'401 Unauthorized'},
+  {id:'d',x:660,y:60,w:170,h:60,c:'gate',t:'SlowAPI\nrate-limit check'},
+  {id:'d2',x:660,y:190,w:170,h:56,c:'bad',t:'429 Too many requests'},
+  {id:'e',x:870,y:60,w:170,h:60,c:'svc',t:'Router handler\nsync def → threadpool'},
+  {id:'f',x:870,y:190,w:170,h:70,c:'data',t:'Supabase query\nscoped by user_id'},
+  {id:'g',x:870,y:300,w:170,h:46,s:'pill',c:'good',t:'JSON / SSE response'},
+  {id:'m1',x:30,y:440,w:150,h:64,c:'ai',t:'Gemini\nGEMINI_MODEL\n(text / JSON / vision)'},
+  {id:'m2',x:230,y:440,w:150,h:64,c:'ai',t:'Gemini\ngemini-2.5-flash'},
+  {id:'m3',x:430,y:440,w:150,h:64,c:'ai',t:'Gemini\nflash-lite\nvariants'},
+  {id:'m4',x:630,y:440,w:150,h:64,c:'svc',t:'Groq\nGROQ_MODEL'},
+  {id:'m5',x:830,y:440,w:150,h:64,c:'svc',t:'Groq\ngpt-oss-20b /\ngpt-oss-120b'},
+  {id:'m6',x:1010,y:440,w:140,h:64,c:'client',t:'Ollama (local)\nif configured'},
+  {id:'ok',x:30,y:620,w:360,h:56,s:'pill',c:'good',t:'First model that answers wins\nresult returned to the caller'},
+  {id:'fail',x:760,y:620,w:390,h:56,c:'bad',t:'Every model failed\nAPI returns an error, UI shows message'}
+ ],
+ edges:[
+  ['a','b'],['b','c'],['c','c2','invalid',{k:'r',side:'v'}],['c','d','ok'],
+  ['d','d2','over limit',{k:'r',side:'v'}],['d','e','ok'],['e','f'],['f','g'],
+  ['m1','m2','429',{k:'d'}],['m2','m3','429',{k:'d'}],['m3','m4','429',{k:'d'}],
+  ['m4','m5','429',{k:'d'}],['m5','m6','429',{k:'d'}],
+  ['m1','ok','success',{k:'g',side:'v'}],['m6','fail','all failed',{k:'r',side:'v'}]
+ ]
+});
+
+const tabs=document.getElementById('tabs'),panels=document.getElementById('panels');
+diagrams.forEach((d,i)=>{
+  const t=document.createElement('button');t.className='tab'+(i===0?' on':'');t.textContent=d.title;t.onclick=()=>show(i);tabs.appendChild(t);
+  const p=document.createElement('div');p.className='panel'+(i===0?' on':'');
+  const ds=document.createElement('p');ds.className='desc';ds.textContent=d.desc;p.appendChild(ds);
+  p.appendChild(draw(d));
+  const lg=document.createElement('div');lg.className='legend';
+  d.legend.forEach(([k,l])=>{const s=document.createElement('span');s.innerHTML=`<i style="background:${C[k][0]};border:1.5px solid ${C[k][1]}"></i>${l}`;lg.appendChild(s)});
+  p.appendChild(lg);panels.appendChild(p);
+});
+function show(n){document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('on',i===n));document.querySelectorAll('.panel').forEach((p,i)=>p.classList.toggle('on',i===n))}
+</script>
+</body>
+</html>
+
+
+
