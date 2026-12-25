@@ -37,6 +37,7 @@ import {
   GraduationCap,
   Calendar,
   Activity,
+  Users,
   X,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -47,6 +48,7 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { useApiClient } from '@/lib/useApiClient'
 import AutoFillModal from '@/components/AutoFillModal'
 import CompanyDeepDiveModal from '@/components/CompanyDeepDiveModal'
+import OutreachModal from '@/components/OutreachModal'
 import { useViewedJobs } from '@/lib/useViewedJobs'
 
 export interface JobWorkModeInfo {
@@ -481,6 +483,7 @@ function JobsFeedDashboard() {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [autoFillModalData, setAutoFillModalData] = useState<any | null>(null)
   const [selectedDeepDiveCompany, setSelectedDeepDiveCompany] = useState<string | null>(null)
+  const [outreachJob, setOutreachJob] = useState<any | null>(null)
   const [trackedJobsMap, setTrackedJobsMap] = useState<Record<string, boolean>>({})
   const [bookmarkedMap, setBookmarkedMap] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -2104,6 +2107,15 @@ function JobsFeedDashboard() {
                 </button>
 
                 <button
+                  type="button"
+                  onClick={() => setOutreachJob(activeJob)}
+                  className="h-10 rounded-full border border-[#8C97FF]/35 bg-[#8C97FF]/10 hover:bg-[#8C97FF]/20 text-xs font-medium text-[#C9CCFF] transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Get Referral & Founder Outreach</span>
+                </button>
+
+                <button
                   onClick={() => trackMutation.mutate(activeJob)}
                   disabled={!!trackedJobsMap[activeJob.id] || trackMutation.isPending}
                   className={`h-11 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-sm font-medium transition flex items-center justify-center gap-2 cursor-pointer ${
@@ -2192,6 +2204,9 @@ function JobsFeedDashboard() {
           onClose={() => setSelectedDeepDiveCompany(null)}
         />
       )}
+
+      {/* Referral & Founder Outreach Modal */}
+      <OutreachModal isOpen={!!outreachJob} job={outreachJob} onClose={() => setOutreachJob(null)} />
 
       {/* Floating Back-to-Top Button */}
       {showBackToTop && (

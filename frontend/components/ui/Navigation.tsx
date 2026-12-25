@@ -15,6 +15,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Jobs" },
+  { href: "/explore", label: "Explore", isNew: true },
   { href: "/startups", label: "Startups", isNew: true },
   { href: "/local", label: "Nearby", isNew: true },
   { href: "/digest", label: "Digest" },

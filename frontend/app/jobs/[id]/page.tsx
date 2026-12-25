@@ -11,6 +11,7 @@ import CopilotCoach from '@/components/CopilotCoach'
 import AutoFillModal from '@/components/AutoFillModal'
 import CompanyDeepDiveModal from '@/components/CompanyDeepDiveModal'
 import CareersPortalExplorer from '@/components/CareersPortalExplorer'
+import OutreachModal from '@/components/OutreachModal'
 import { 
   ArrowUpRight, 
   Zap, 
@@ -163,6 +164,7 @@ export default function JobDetailPage() {
   const [autoFillModalData, setAutoFillModalData] = useState<any | null>(null)
   const [isSyncingResume, setIsSyncingResume] = useState(false)
   const [deepDiveOpen, setDeepDiveOpen] = useState(false)
+  const [outreachOpen, setOutreachOpen] = useState(false)
 
   // Auto-mark as viewed when user inspects the full job page
   useEffect(() => {
@@ -715,6 +717,15 @@ export default function JobDetailPage() {
                       >
                         <Zap className="w-3.5 h-3.5 fill-white" />
                         <span>{autoApplyMutation.isPending ? 'Preparing...' : '1-Click Auto-Fill'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setOutreachOpen(true)}
+                        className="h-10 px-4 rounded-full border border-[#8C97FF]/35 bg-[#8C97FF]/10 hover:bg-[#8C97FF]/20 text-[#C9CCFF] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Get Referral</span>
                       </button>
 
                       {applyUrl && <CareersPortalExplorer job={job} />}
@@ -1354,6 +1365,9 @@ export default function JobDetailPage() {
           isOpen={deepDiveOpen}
           onClose={() => setDeepDiveOpen(false)}
         />
+
+        {/* Referral & Founder Outreach Modal */}
+        <OutreachModal isOpen={outreachOpen} job={job} onClose={() => setOutreachOpen(false)} />
       </main>
     </div>
   )
