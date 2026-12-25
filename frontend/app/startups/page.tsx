@@ -40,6 +40,7 @@ export default function StartupsPage() {
 
   const [viewMode, setViewMode] = useState<'roles' | 'boards' | 'directory'>('roles')
   const [eligibleOnly, setEligibleOnly] = useState(true)
+  const [includeStale, setIncludeStale] = useState(false)
   const [filterChip, setFilterChip] = useState<'all' | 'yc' | 'seed_series_a' | 'india' | 'remote'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
@@ -69,12 +70,41 @@ export default function StartupsPage() {
   })
 
   const { data: jobsData, isLoading: isLoadingJobs } = useQuery({
-    queryKey: ['startup_jobs', eligibleOnly],
+    queryKey: ['startup_jobs', eligibleOnly, includeStale],
     enabled: isLoaded && !!isSignedIn,
     queryFn: async () => {
-      const res = await apiFetch(`/api/startups/jobs?eligible_only=${eligibleOnly}`)
+      const res = await apiFetch(`/api/startups/jobs?eligible_only=${eligibleOnly}&include_stale=${includeStale}`)
       if (!res.ok) throw new Error('Failed to load startup roles')
       return res.json()
+    },
+  })
+
+  const saveLiveMutation = useMutation({
+    mutationFn: async (job: any) => {
+      const res = await apiFetch('/api/explore/save-to-feed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company: job.company,
+          role_title: job.role_title,
+          url: job.official_apply_url || job.url,
+          location: job.location,
+          raw_jd: job.raw_jd,
+          source: job.source,
+          source_type: job.source_type,
+          external_job_id: job.external_job_id,
+          remote_type: job.remote_type,
+        }),
+      })
+      if (!res.ok) throw new Error('Failed to save startup role')
+      return { ...(await res.json()), previewId: job.id }
+    },
+    onSuccess: (res) => {
+      setTrackedIds((prev) => ({ ...prev, [res.previewId]: true }))
+      setSyncBanner(res.is_duplicate ? 'Already saved in your Jobs Feed.' : 'Saved & scored in your Jobs Feed!')
+      queryClient.invalidateQueries({ queryKey: ['startup_jobs'] })
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      setTimeout(() => setSyncBanner(null), 5000)
     },
   })
 
@@ -532,7 +562,24 @@ export default function StartupsPage() {
             </div>
           ) : (
             <div className="flex flex-col gap-3">
+              {(jobsData?.hidden_stale_count > 0 || includeStale) && (
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/[0.03] border border-white/10 text-xs text-[#C9C6BE]">
+                  <span>
+                    {includeStale
+                      ? 'Showing all startup roles including postings older than 30 days.'
+                      : `Hiding ${jobsData?.hidden_stale_count || 0} stale startup posting(s) older than 30 days.`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIncludeStale((v) => !v)}
+                    className="font-mono text-[11px] text-[#8C97FF] hover:underline cursor-pointer shrink-0"
+                  >
+                    {includeStale ? 'Hide 30d+ Older' : 'Include 30d+ Older'}
+                  </button>
+                </div>
+              )}
               {paginatedJobs.map((j) => {
+                const isLive = Boolean(j.live_preview)
                 const score = typeof j.match_score === 'number' ? j.match_score : 0
                 const color = score >= 80 ? '#5EEAA8' : score >= 65 ? '#8C97FF' : '#F59E0B'
                 const meta = j.startup_meta
@@ -542,26 +589,59 @@ export default function StartupsPage() {
                     className="glass p-5 rounded-2xl border border-white/10 hover:border-[#8C97FF]/50 transition flex flex-col gap-3"
                   >
                     <div className="flex items-start gap-4">
-                      <Link
-                        href={`/jobs/${j.id}`}
-                        className="shrink-0 w-14 h-14 rounded-full p-[3px] flex items-center justify-center"
-                        style={{ background: `conic-gradient(${color} ${score || 50}%, rgba(255,255,255,0.12) 0)` }}
-                      >
-                        <div className="font-serif w-full h-full rounded-full bg-[#0A0B0F] flex items-center justify-center text-2xl text-[#F3EFE7]">
-                          {score || '—'}
+                      {isLive ? (
+                        <div
+                          className="shrink-0 w-14 h-14 rounded-full p-[3px] flex items-center justify-center"
+                          style={{ background: 'conic-gradient(#5EEAA8 100%, rgba(255,255,255,0.12) 0)' }}
+                        >
+                          <div className="font-mono w-full h-full rounded-full bg-[#0A0B0F] flex items-center justify-center text-[10px] font-bold text-[#5EEAA8] uppercase">
+                            Live
+                          </div>
                         </div>
-                      </Link>
+                      ) : (
+                        <Link
+                          href={`/jobs/${j.id}`}
+                          className="shrink-0 w-14 h-14 rounded-full p-[3px] flex items-center justify-center"
+                          style={{ background: `conic-gradient(${color} ${score || 50}%, rgba(255,255,255,0.12) 0)` }}
+                        >
+                          <div className="font-serif w-full h-full rounded-full bg-[#0A0B0F] flex items-center justify-center text-2xl text-[#F3EFE7]">
+                            {score || '—'}
+                          </div>
+                        </Link>
+                      )}
 
                       <div className="flex-1 min-w-0 flex flex-col gap-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <Link
-                            href={`/jobs/${j.id}`}
-                            className="text-base sm:text-lg font-semibold text-[#F3EFE7] hover:text-[#8C97FF] transition inline-flex items-center gap-1.5"
-                          >
-                            <span>{j.role_title}</span>
-                            <ArrowUpRight className="w-4 h-4 text-[#8C97FF]" />
-                          </Link>
+                          {isLive ? (
+                            <a
+                              href={j.official_apply_url || j.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-base sm:text-lg font-semibold text-[#F3EFE7] hover:text-[#8C97FF] transition inline-flex items-center gap-1.5"
+                            >
+                              <span>{j.role_title}</span>
+                              <ExternalLink className="w-4 h-4 text-[#5EEAA8]" />
+                            </a>
+                          ) : (
+                            <Link
+                              href={`/jobs/${j.id}`}
+                              className="text-base sm:text-lg font-semibold text-[#F3EFE7] hover:text-[#8C97FF] transition inline-flex items-center gap-1.5"
+                            >
+                              <span>{j.role_title}</span>
+                              <ArrowUpRight className="w-4 h-4 text-[#8C97FF]" />
+                            </Link>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {isLive && (
+                              <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[#5EEAA8] font-semibold">
+                                Live Feed
+                              </span>
+                            )}
+                            {typeof j.age_days === 'number' && (
+                              <span className={`font-mono text-[10px] px-2 py-0.5 rounded-full border ${j.age_days > 30 ? 'bg-amber-500/10 border-amber-500/35 text-amber-300' : 'bg-white/[0.04] border-white/10 text-[#A8A59D]'}`}>
+                                {j.age_days <= 1 ? 'Today' : `${j.age_days}d ago`}
+                              </span>
+                            )}
                             {j.source_platform && (
                               <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/15 text-[#D8D4CA]">
                                 {j.source_platform}
@@ -628,34 +708,63 @@ export default function StartupsPage() {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setAutoFillData(j)}
-                          className="h-8 px-3 rounded-full bg-white text-[#0A0A0C] text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-white/90"
-                        >
-                          <Zap className="w-3.5 h-3.5 text-[#2F3DFF]" />
-                          <span>Auto-Fill</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!!trackedIds[j.id] || trackMutation.isPending}
-                          onClick={() => trackMutation.mutate(j)}
-                          className={`h-8 px-3 rounded-full text-xs font-medium border flex items-center gap-1 cursor-pointer ${
-                            trackedIds[j.id]
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                              : 'bg-white/5 border-white/10 text-[#C9C6BE] hover:bg-white/10'
-                          }`}
-                        >
-                          {trackedIds[j.id] ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                          <span>{trackedIds[j.id] ? 'Tracked' : 'Track'}</span>
-                        </button>
-                        <Link
-                          href={`/jobs/${j.id}`}
-                          className="h-8 px-3 rounded-full bg-[#8C97FF]/15 border border-[#8C97FF]/35 text-xs font-mono text-[#8C97FF] hover:bg-[#8C97FF]/25 inline-flex items-center gap-1"
-                        >
-                          <span>Studio</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </Link>
+                        {isLive ? (
+                          <>
+                            <a
+                              href={j.official_apply_url || j.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="h-8 px-3 rounded-full bg-white text-[#0A0A0C] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white/90"
+                            >
+                              <span>Direct Apply</span>
+                              <ExternalLink className="w-3.5 h-3.5 text-[#2F3DFF]" />
+                            </a>
+                            <button
+                              type="button"
+                              disabled={!!trackedIds[j.id] || saveLiveMutation.isPending}
+                              onClick={() => saveLiveMutation.mutate(j)}
+                              className={`h-8 px-3 rounded-full text-xs font-medium border flex items-center gap-1 cursor-pointer ${
+                                trackedIds[j.id]
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                  : 'bg-[#8C97FF]/15 border-[#8C97FF]/35 text-[#C9CCFF] hover:bg-[#8C97FF]/25'
+                              }`}
+                            >
+                              {trackedIds[j.id] ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                              <span>{trackedIds[j.id] ? 'Saved' : 'Save to Feed'}</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setAutoFillData(j)}
+                              className="h-8 px-3 rounded-full bg-white text-[#0A0A0C] text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-white/90"
+                            >
+                              <Zap className="w-3.5 h-3.5 text-[#2F3DFF]" />
+                              <span>Auto-Fill</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!!trackedIds[j.id] || trackMutation.isPending}
+                              onClick={() => trackMutation.mutate(j)}
+                              className={`h-8 px-3 rounded-full text-xs font-medium border flex items-center gap-1 cursor-pointer ${
+                                trackedIds[j.id]
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                  : 'bg-white/5 border-white/10 text-[#C9C6BE] hover:bg-white/10'
+                              }`}
+                            >
+                              {trackedIds[j.id] ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                              <span>{trackedIds[j.id] ? 'Tracked' : 'Track'}</span>
+                            </button>
+                            <Link
+                              href={`/jobs/${j.id}`}
+                              className="h-8 px-3 rounded-full bg-[#8C97FF]/15 border border-[#8C97FF]/35 text-xs font-mono text-[#8C97FF] hover:bg-[#8C97FF]/25 inline-flex items-center gap-1"
+                            >
+                              <span>Studio</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                            </Link>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>

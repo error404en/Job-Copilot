@@ -50,10 +50,13 @@ def get_local_jobs(
     include_remote: bool = Query(False),
     hide_mega_mncs: bool = Query(True),
     eligible_only: bool = Query(True),
+    include_stale: bool = Query(False),
+    max_age_days: int = Query(30),
     source: Optional[str] = Query(None),
     user_id: str = Depends(get_current_user),
 ):
     from app.api.jobs import _apply_analysis_and_eligibility_gate
+    from app.services.direct_apply_resolver import enrich_job_vital_factors
 
     profile = get_or_create_user_profile(user_id)
     explicit_list = [a.strip() for a in areas.split(",") if a.strip()] if areas else None
@@ -79,11 +82,13 @@ def get_local_jobs(
 
     hidden_mnc_count = 0
     hidden_ineligible_count = 0
+    hidden_stale_count = 0
     results: List[Dict[str, Any]] = []
     source_filter = (source or "").strip().lower()
 
     for j in all_jobs:
         _apply_analysis_and_eligibility_gate(j)
+        enrich_job_vital_factors(j)
         matched_area = match_job_to_areas(
             j.get("location") or "",
             j.get("raw_jd") or "",
@@ -106,6 +111,10 @@ def get_local_jobs(
             hidden_ineligible_count += 1
             continue
 
+        if not include_stale and (j.get("age_days") or 0) > max_age_days:
+            hidden_stale_count += 1
+            continue
+
         if source_filter and source_filter != "all":
             if source_filter == "direct_ats":
                 if source_platform not in ("Direct ATS", "Startup ATS"):
@@ -126,7 +135,12 @@ def get_local_jobs(
     results.sort(
         key=lambda x: (
             tier_rank.get(x.get("company_tier", "small_mid"), 2),
-            -(x.get("match_score") if isinstance(x.get("match_score"), (int, float)) else -1),
+            -(
+                x.get("freshness_rank_score")
+                if isinstance(x.get("freshness_rank_score"), (int, float))
+                else (x.get("match_score") if isinstance(x.get("match_score"), (int, float)) else -1)
+            ),
+            x.get("age_days") if isinstance(x.get("age_days"), (int, float)) else 999,
         )
     )
 
@@ -139,6 +153,7 @@ def get_local_jobs(
         "used_default_suggestion": area_info["used_default_suggestion"],
         "hidden_mnc_count": hidden_mnc_count,
         "hidden_ineligible_count": hidden_ineligible_count,
+        "hidden_stale_count": hidden_stale_count,
         "portal_links": build_local_portal_links(active_areas, primary_role),
     }
 

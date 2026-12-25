@@ -263,6 +263,7 @@ def get_digest(user_id: str = Depends(get_current_user)):
             ])
 
             if verdict in ("apply", "stretch") and pay_pass is not False and job.get("entry_level_eligible") and not is_tax_finance and score >= 50:
+                enrich_job_vital_factors(job)
                 # Add selection odds tier
                 if score >= 80 and verdict == "apply":
                     job["selection_probability"] = "High Odds"
@@ -271,6 +272,14 @@ def get_digest(user_id: str = Depends(get_current_user)):
                 else:
                     job["selection_probability"] = "Stretch Reach"
                 matched.append(job)
+
+    # Prefer fresh roles (<=30d) when available; fall back to older scored roles only if 0 fresh exist
+    fresh_matched = [j for j in matched if (j.get("age_days") or 0) <= 30]
+    if fresh_matched:
+        matched = fresh_matched
+    elif matched:
+        window_description = "Older Scored Matches (No Fresh Roles ≤30d)"
+        is_expanded_window = True
 
     # Enforce company diversity balancing: cap at max 3 roles per company in general recommendations
     # This prevents any single company (e.g. Databricks, Barclays) from flooding the candidate's digest
@@ -286,9 +295,71 @@ def get_digest(user_id: str = Depends(get_current_user)):
     matched = balanced_matched
 
     matched.sort(
-        key=lambda j: (j.get("job_analyses") or [{}])[0].get("match_score", 0),
-        reverse=True
+        key=lambda j: (
+            j.get("freshness_rank_score")
+            if isinstance(j.get("freshness_rank_score"), (int, float))
+            else (j.get("match_score") if isinstance(j.get("match_score"), (int, float)) else 0),
+            j.get("match_score") if isinstance(j.get("match_score"), (int, float)) else 0,
+        ),
+        reverse=True,
     )
+
+    # Real closing_soon deadlines (next 14 days, not expired)
+    closing_soon = []
+    try:
+        now_dt = datetime.now(timezone.utc)
+        end_dt = now_dt + timedelta(days=14)
+        dl_res = (
+            supabase.table("jobs")
+            .select("id, company, role_title, deadline")
+            .eq("user_id", user_id)
+            .execute()
+        )
+        for row in (dl_res.data or []):
+            raw_dl = row.get("deadline")
+            if not raw_dl:
+                continue
+            try:
+                dl_str = str(raw_dl).strip()
+                dl_dt = datetime.fromisoformat(dl_str.replace("Z", "+00:00")) if "T" in dl_str else datetime.strptime(dl_str[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                if dl_dt.tzinfo is None:
+                    dl_dt = dl_dt.replace(tzinfo=timezone.utc)
+                if now_dt <= dl_dt <= end_dt:
+                    days_left = max(0, (dl_dt - now_dt).days)
+                    closing_soon.append({
+                        "id": row.get("id"),
+                        "company": row.get("company") or "",
+                        "role_title": row.get("role_title") or "",
+                        "deadline": dl_str[:10],
+                        "days_left": days_left,
+                    })
+            except Exception:
+                continue
+        closing_soon.sort(key=lambda x: x["days_left"])
+        closing_soon = closing_soon[:5]
+    except Exception:
+        closing_soon = []
+
+    # Real pipeline_summary metrics
+    new_leads_scored = sum(1 for j in all_jobs if j.get("analysis_status") == "complete")
+    applications_sent = 0
+    replies_received = 0
+    total_tracked = 0
+    try:
+        apps_res = supabase.table("applications").select("status").eq("user_id", user_id).execute()
+        app_rows = apps_res.data or []
+        total_tracked = len(app_rows)
+        applications_sent = sum(1 for a in app_rows if (a.get("status") or "").lower() == "applied")
+        replies_received = sum(1 for a in app_rows if (a.get("status") or "").lower() in ("interviewing", "offer"))
+    except Exception:
+        pass
+
+    pipeline_summary = {
+        "new_leads_scored": new_leads_scored,
+        "applications_sent": applications_sent,
+        "replies_received": replies_received,
+        "total_tracked": total_tracked,
+    }
     
     # Placement cell briefing metrics
     user_prof = get_or_create_user_profile(user_id)
@@ -319,7 +390,9 @@ def get_digest(user_id: str = Depends(get_current_user)):
         "analysis_failed": analysis_failed,
         "is_expanded_window": is_expanded_window,
         "window_description": window_description,
-        "placement_briefing": placement_briefing
+        "placement_briefing": placement_briefing,
+        "closing_soon": closing_soon,
+        "pipeline_summary": pipeline_summary,
     }
 
 @router.post("/quick-score")

@@ -129,7 +129,10 @@ def test_startups_jobs_eligible_only_filters_strictly():
 
     app.dependency_overrides[get_current_user] = lambda: "u_test"
     try:
-        with patch("app.api.startups.supabase", _mock_supabase_jobs(fake_rows)):
+        with (
+            patch("app.api.startups.supabase", _mock_supabase_jobs(fake_rows)),
+            patch("app.api.explore._get_public_feeds", return_value=[]),
+        ):
             client = TestClient(app)
             r = client.get("/api/startups/jobs?eligible_only=true")
             assert r.status_code == 200

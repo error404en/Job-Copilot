@@ -688,7 +688,7 @@ def sync_funded_startup_jobs(
             0 if s.get("yc_batch") else 1,
             0 if s.get("india_friendly") else 1,
         ))
-        selected = pool[:14]
+        selected = pool[:20]
 
     if not selected:
         return {
@@ -862,6 +862,63 @@ def sync_funded_startup_jobs(
         except Exception as h_err:
             logger.warning("[Startups] Himalayas sync failed: %s", h_err)
 
+        # Also pull founder-posted HN "Who is Hiring" and Remotive remote startup roles
+        try:
+            from app.services.direct_ats_engine import fetch_hn_who_is_hiring, fetch_remotive_jobs
+            extra_roles = []
+            try:
+                extra_roles.extend(fetch_hn_who_is_hiring(max_jobs=10, india_or_worldwide=req.india_or_remote_only))
+            except Exception as hn_err:
+                logger.warning("[Startups] HN sync failed: %s", hn_err)
+            try:
+                extra_roles.extend(fetch_remotive_jobs(max_jobs=10, india_or_worldwide=req.india_or_remote_only))
+            except Exception as rm_err:
+                logger.warning("[Startups] Remotive sync failed: %s", rm_err)
+
+            for er in extra_roles:
+                er_url = er.get("url")
+                if not er_url or er_url in existing_urls:
+                    skipped_duplicates += 1
+                    continue
+                ok_e, _ = is_entry_level_eligible(er.get("role_title") or "", er.get("raw_jd") or "")
+                if not ok_e:
+                    filtered_out_ineligible += 1
+                    continue
+                parsed_obj = parse_job_description_deterministic(er.get("raw_jd") or "")
+                parsed_obj.company = er.get("company") or parsed_obj.company
+                parsed_obj.role_title = er.get("role_title") or parsed_obj.role_title
+                if er.get("location"):
+                    parsed_obj.location = er["location"]
+                p_req = ParseRequest(
+                    raw_jd=er.get("raw_jd") or "",
+                    source=er.get("source") or "hn_founders",
+                    source_type=er.get("source_type") or "api",
+                    source_confidence=0.9,
+                    url=er_url,
+                    official_apply_url=er.get("official_apply_url") or er_url,
+                    external_job_id=er.get("external_job_id"),
+                    company_name=er.get("company"),
+                    role_title=er.get("role_title"),
+                    use_groq=False,
+                )
+                out = process_and_store_job(p_req, user_id=user_id, background_tasks=None, skip_analysis=True)
+                existing_urls.add(er_url)
+                if out.get("is_duplicate"):
+                    skipped_duplicates += 1
+                    continue
+                if out.get("is_rejected"):
+                    filtered_out_ineligible += 1
+                    continue
+                jid = out.get("job_id")
+                if jid:
+                    try:
+                        run_instant_deterministic_analysis(jid, user_id, parsed_obj, er.get("raw_jd") or "", profile, resumes)
+                    except Exception:
+                        pass
+                    synced_count += 1
+        except Exception as extra_err:
+            logger.warning("[Startups] Extra startup feed sync failed: %s", extra_err)
+
     return {
         "status": "ok",
         "startups_scanned": len(selected),
@@ -988,8 +1045,13 @@ def sync_high_response_boards(
 @router.get("/jobs")
 def get_funded_startup_jobs(
     eligible_only: bool = Query(True),
+    include_stale: bool = Query(False),
+    max_age_days: int = Query(30),
     user_id: str = Depends(get_current_user),
 ):
+    from app.services.direct_apply_resolver import enrich_job_vital_factors
+    from app.api.explore import _get_public_feeds, _compute_age_days
+
     profile = get_or_create_user_profile(user_id)
     res = (
         supabase.table("jobs")
@@ -1000,14 +1062,24 @@ def get_funded_startup_jobs(
     )
     all_jobs = res.data or []
     startup_names = set(_STARTUP_BY_NAME_LOWER.keys())
-    board_sources = {"funded_startup", "himalayas", "wellfound", "hiring_cafe", "remote_co"}
+    board_sources = {
+        "funded_startup", "himalayas", "wellfound", "hiring_cafe",
+        "remote_co", "hn_founders", "remotive", "explore_ats",
+    }
 
-    raw_matched = [
-        _enrich_startup_job(j)
-        for j in all_jobs
-        if j.get("source") in board_sources
-        or (j.get("company") or "").strip().lower() in startup_names
-    ]
+    raw_matched = []
+    hidden_stale_count = 0
+    for j in all_jobs:
+        if (
+            j.get("source") in board_sources
+            or (j.get("company") or "").strip().lower() in startup_names
+        ):
+            enriched = _enrich_startup_job(j)
+            enrich_job_vital_factors(enriched)
+            if not include_stale and (enriched.get("age_days") or 0) > max_age_days:
+                hidden_stale_count += 1
+                continue
+            raw_matched.append(enriched)
 
     hidden_ineligible_count = 0
     if eligible_only:
@@ -1024,11 +1096,67 @@ def get_funded_startup_jobs(
     else:
         matched = raw_matched
 
-    matched.sort(key=lambda j: (j.get("match_score") if isinstance(j.get("match_score"), (int, float)) else -1), reverse=True)
+    matched.sort(
+        key=lambda j: (
+            j.get("freshness_rank_score")
+            if isinstance(j.get("freshness_rank_score"), (int, float))
+            else (j.get("match_score") if isinstance(j.get("match_score"), (int, float)) else -1)
+        ),
+        reverse=True,
+    )
+
+    # Live startup augmentation when fewer than 8 fresh eligible startup jobs exist in DB
+    live_augmented_count = 0
+    if len(matched) < 8:
+        seen_urls = {(j.get("official_apply_url") or j.get("url") or "").strip() for j in matched}
+        try:
+            public_items = _get_public_feeds(force_refresh=False)
+        except Exception as pub_err:
+            logger.warning("[Startups] Live augmentation failed: %s", pub_err)
+            public_items = []
+        for item in public_items:
+            p_url = (item.get("official_apply_url") or item.get("url") or "").strip()
+            if not p_url or p_url in seen_urls:
+                continue
+            seen_urls.add(p_url)
+            age_d = _compute_age_days(item.get("posting_date"))
+            if not include_stale and age_d > max_age_days:
+                continue
+            matched.append({
+                "id": f"live_{item.get('source', 'pub')}_{item.get('external_job_id') or abs(hash(p_url))}",
+                "company": item.get("company") or "",
+                "role_title": item.get("role_title") or "",
+                "location": item.get("location") or "Remote",
+                "remote_type": item.get("remote_type") or "remote",
+                "url": p_url,
+                "official_apply_url": p_url,
+                "external_job_id": item.get("external_job_id") or "",
+                "source": item.get("source") or "hn_founders",
+                "source_type": item.get("source_type") or "api",
+                "source_platform": item.get("source_badge") or "Startup Feed",
+                "posting_date": item.get("posting_date"),
+                "age_days": age_d,
+                "is_stale": age_d > 30,
+                "raw_jd": (item.get("raw_jd") or "")[:1500],
+                "matched_skills": item.get("stack_tags") or [],
+                "missing_skills": [],
+                "match_score": None,
+                "verdict": "apply",
+                "entry_level_eligible": True,
+                "location_eligible": True,
+                "live_preview": True,
+                "startup_meta": None,
+            })
+            live_augmented_count += 1
+            if len(matched) >= 18:
+                break
+
     areas = [a.strip() for a in (profile.get("base_location") or "India").split(",") if a.strip()]
     return {
         "jobs": matched,
         "total": len(matched),
         "hidden_ineligible_count": hidden_ineligible_count,
+        "hidden_stale_count": hidden_stale_count,
+        "live_augmented_count": live_augmented_count,
         "board_links": build_high_response_board_links(profile.get("target_roles") or [], areas),
     }

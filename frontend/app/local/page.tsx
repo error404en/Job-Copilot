@@ -36,6 +36,7 @@ export default function LocalJobsPage() {
   const [includeRemote, setIncludeRemote] = useState(false)
   const [hideMegaMncs, setHideMegaMncs] = useState(true)
   const [eligibleOnly, setEligibleOnly] = useState(true)
+  const [includeStale, setIncludeStale] = useState(false)
   const [sourceFilter, setSourceFilter] = useState<'all' | 'linkedin' | 'indeed' | 'glassdoor' | 'direct_ats'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
@@ -48,7 +49,7 @@ export default function LocalJobsPage() {
   const areasParam = areasInitialized && selectedAreas.length > 0 ? selectedAreas.join(',') : ''
 
   const { data: localData, isLoading } = useQuery({
-    queryKey: ['local_jobs', areasParam, includeAdjacent, includeRemote, hideMegaMncs, eligibleOnly, sourceFilter],
+    queryKey: ['local_jobs', areasParam, includeAdjacent, includeRemote, hideMegaMncs, eligibleOnly, includeStale, sourceFilter],
     enabled: isLoaded && !!isSignedIn,
     queryFn: async () => {
       const params = new URLSearchParams()
@@ -57,6 +58,7 @@ export default function LocalJobsPage() {
       params.set('include_remote', String(includeRemote))
       params.set('hide_mega_mncs', String(hideMegaMncs))
       params.set('eligible_only', String(eligibleOnly))
+      params.set('include_stale', String(includeStale))
       if (sourceFilter !== 'all') params.set('source', sourceFilter)
       const res = await apiFetch(`/api/local/jobs?${params.toString()}`)
       if (!res.ok) throw new Error('Failed to load nearby jobs')
@@ -148,6 +150,7 @@ export default function LocalJobsPage() {
   const portalLinks: PortalLink[] = localData?.portal_links || []
   const hiddenMncCount: number = localData?.hidden_mnc_count || 0
   const hiddenIneligibleCount: number = localData?.hidden_ineligible_count || 0
+  const hiddenStaleCount: number = localData?.hidden_stale_count || 0
 
   const filteredJobs = useMemo(() => {
     if (!searchQuery.trim()) return jobs
@@ -402,6 +405,20 @@ export default function LocalJobsPage() {
               >
                 {includeRemote ? '✓ + Remote India' : '+ Remote India'}
               </button>
+              <button
+                type="button"
+                onClick={() => setIncludeStale((v) => !v)}
+                className={`h-8 px-3.5 rounded-full text-xs font-medium border cursor-pointer transition ${
+                  includeStale
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/45'
+                    : 'bg-white/[0.05] text-[#C9C6BE] border-white/[0.12] hover:bg-white/[0.1]'
+                }`}
+                title="Show or hide local postings older than 30 days"
+              >
+                {includeStale
+                  ? '✓ Including 30d+ Older'
+                  : `Fresh Only ≤30d${hiddenStaleCount > 0 ? ` (-${hiddenStaleCount} stale)` : ''}`}
+              </button>
             </div>
 
             <label className="flex items-center gap-2.5 h-10 px-4 min-w-[240px] rounded-full bg-white/[0.04] border border-white/[0.1] focus-within:border-[#8C97FF] transition">
@@ -506,6 +523,17 @@ export default function LocalJobsPage() {
                         </Link>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {tierBadge(j.company_tier)}
+                          {typeof j.age_days === 'number' && (
+                            <span
+                              className={`font-mono text-[10px] px-2 py-0.5 rounded-full border ${
+                                j.age_days > 30
+                                  ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                                  : 'bg-emerald-500/10 border-emerald-500/30 text-[#5EEAA8]'
+                              }`}
+                            >
+                              {j.age_days <= 1 ? 'Today' : `${j.age_days}d ago`}
+                            </span>
+                          )}
                           <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/15 text-[#D8D4CA]">
                             {j.source_platform}
                           </span>
