@@ -378,6 +378,10 @@ export default function JobDetailPage() {
     },
     onError: (err: any) => {
       console.error('AutoApply mutation error:', err)
+      // Still open modal with job data so AutoFillModal can fetch/enrich cleanly
+      if (job) {
+        setAutoFillModalData(job)
+      }
     }
   })
 
@@ -551,7 +555,8 @@ export default function JobDetailPage() {
   const scoreRingColor = displayScore >= 80 ? '#5EEAA8' : displayScore >= 55 ? '#8C97FF' : '#F59E0B'
   const scoreTextClass = displayScore >= 80 ? 'text-[#5EEAA8]' : displayScore >= 55 ? 'text-[#8C97FF]' : 'text-amber-300'
 
-  const applyUrl = job.official_apply_url || job.url
+  const rawApplyUrl = job.effective_apply_url || job.official_apply_url || job.url || ''
+  const applyUrl = /^https?:\/\/\S+$/i.test(rawApplyUrl.trim()) ? rawApplyUrl.trim() : ''
   const applySource = getApplySourceLabel(applyUrl, job.source_type || job.source)
 
   return (
@@ -702,17 +707,15 @@ export default function JobDetailPage() {
 
                     {/* Top Action Launchpad */}
                     <div className="flex items-center gap-2 shrink-0 flex-wrap w-full lg:w-auto pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10">
-                      {applyUrl && (
-                        <button
-                          type="button"
-                          onClick={() => autoApplyMutation.mutate({ url: applyUrl, jobId: job.id })}
-                          disabled={autoApplyMutation.isPending}
-                          className="pill pill-c h-10 px-5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        >
-                          <Zap className="w-3.5 h-3.5 fill-white" />
-                          <span>{autoApplyMutation.isPending ? 'Preparing...' : '1-Click Auto-Fill'}</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => autoApplyMutation.mutate({ url: applyUrl || '', jobId: job.id })}
+                        disabled={autoApplyMutation.isPending}
+                        className="pill pill-c h-10 px-5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Zap className="w-3.5 h-3.5 fill-white" />
+                        <span>{autoApplyMutation.isPending ? 'Preparing...' : '1-Click Auto-Fill'}</span>
+                      </button>
 
                       {applyUrl && <CareersPortalExplorer job={job} />}
 

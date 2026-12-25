@@ -117,10 +117,17 @@ async def process_inbox_source(source_id: str, content: str, source_type: Source
 
         linked_job_id = None
 
-        # 4. Shared Job Discovery V2 Pipeline Handoff (Only if eligible and not off-target in multi-batch)
-        should_promote = status != InboxOpportunityStatus.INELIGIBLE and bool(company)
-        if is_multi_batch and copilot_eval["copilot_fit"] != "high_fit":
-            should_promote = False
+        # 4. Shared Job Discovery V2 Pipeline Handoff (Only if eligible, verified, and not off-target)
+        from app.services.jd_parser import is_entry_level_eligible
+        ok_elig, _ = is_entry_level_eligible(role_title or "", extracted_jd or source_text or "")
+        should_promote = (
+            status != InboxOpportunityStatus.INELIGIBLE
+            and bool(company)
+            and bool(role_title)
+            and verification_status != VerificationStatus.PROMO_FUNNEL
+            and copilot_eval["copilot_fit"] != "off_target"
+            and ok_elig
+        )
 
         if should_promote:
             try:
@@ -149,7 +156,7 @@ async def process_inbox_source(source_id: str, content: str, source_type: Source
                     if jobs_found:
                         # Use match_best_job instead of blindly taking [0]
                         best_job = match_best_job(jobs_found, role_title)
-                    elif is_multi_batch and verification_status == VerificationStatus.VERIFIED and (verified_url or final_submitted_url):
+                    elif verification_status == VerificationStatus.VERIFIED and (extracted_jd or source_text):
                         best_job = {
                             "role_title": role_title,
                             "raw_jd": extracted_jd or source_text,
@@ -178,19 +185,17 @@ async def process_inbox_source(source_id: str, content: str, source_type: Source
                         )
                         if is_multi_batch:
                             pipeline_res = process_and_store_job(req, user_id=user_id, skip_analysis=True)
-                            linked_job_id = pipeline_res.get("job_id")
-                            if linked_job_id:
-                                try:
-                                    p_job = parse_job_description(req.raw_jd, use_groq=False, deterministic_only=True)
-                                    p_job.company = company
-                                    p_job.role_title = role_title
-                                    run_instant_deterministic_analysis(linked_job_id, user_id, p_job, req.raw_jd)
-                                except Exception:
-                                    pass
                         else:
                             pipeline_res = process_and_store_job(req, user_id=user_id)
-                            linked_job_id = pipeline_res.get("job_id")
+                        linked_job_id = pipeline_res.get("job_id")
                         if linked_job_id:
+                            try:
+                                p_job = parse_job_description(req.raw_jd, use_groq=False, deterministic_only=True)
+                                p_job.company = company
+                                p_job.role_title = role_title
+                                run_instant_deterministic_analysis(linked_job_id, user_id, p_job, req.raw_jd)
+                            except Exception:
+                                pass
                             status = InboxOpportunityStatus.RELEVANT  # Mark as processed/relevant
                     else:
                         # Keep it in inbox, needs check.

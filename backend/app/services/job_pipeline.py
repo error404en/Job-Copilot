@@ -20,6 +20,36 @@ class ParseRequest(BaseModel):
     use_groq: bool = False
 
 
+def _filter_active_scoring_resumes(resumes: list, user_profile: dict) -> list:
+    """
+    Return the user's Multi-Primary Resume Pool if configured and matching existing resumes.
+    Otherwise fall back to all resumes so new accounts continue working seamlessly.
+    """
+    if not resumes:
+        return []
+    extra = (user_profile or {}).get("pay_floor_other_cities") or {}
+    primary_ids = extra.get("primary_resume_ids") if isinstance(extra, dict) else None
+    if isinstance(primary_ids, list) and primary_ids:
+        primary_set = {str(x) for x in primary_ids if x}
+        selected = [r for r in resumes if str(r.get("id")) in primary_set]
+        if selected:
+            return selected
+    return resumes
+
+
+def _build_scoring_resume_summary(active_resumes: list, best_resume_id: Optional[str], best_resume_text: str) -> str:
+    """Build scoring context centered on the best-matching Primary resume plus other Primary skills."""
+    if not active_resumes:
+        return "Software Engineering Candidate. Experience with Python, JavaScript/React, SQL, REST APIs, Git."
+    parts = []
+    if best_resume_text:
+        parts.append(f"[BEST_MATCH_PRIMARY]: {best_resume_text[:2000]}")
+    for r in active_resumes:
+        if r.get("id") != best_resume_id and r.get("skills_summary"):
+            parts.append(f"[{r.get('target_type', 'general')}]: {r.get('skills_summary', '')}")
+    return "\n".join(parts) if parts else best_resume_text
+
+
 def _pick_best_resume(resumes: list, role_title: str, required_skills: list = None, raw_jd: str = "") -> tuple:
     """
     Given a list of resume records, a job role title, required skills, and raw JD,
@@ -32,13 +62,16 @@ def _pick_best_resume(resumes: list, role_title: str, required_skills: list = No
         return None, "Software Engineering Candidate."
 
     type_keywords = {
-        "backend":   ["backend", "server", "api", "microservice", "distributed", "devops", "infrastructure"],
-        "frontend":  ["frontend", "front-end", "react", "angular", "vue", "ui", "ux", "web dev"],
-        "fullstack": ["fullstack", "full-stack", "full stack"],
-        "genai":     ["ai", "ml", "machine learning", "llm", "genai", "nlp", "data science", "deep learning", "agent", "prompt", "rag"],
-        "data":      ["data engineer", "data analyst", "analytics", "etl", "pipeline", "bi "],
-        "product":   ["product manager", "product owner", "pm "],
-        "design":    ["designer", "ux design", "ui design"],
+        "backend":           ["backend", "server", "api", "microservice", "distributed", "devops", "infrastructure"],
+        "frontend":          ["frontend", "front-end", "react", "angular", "vue", "ui", "ux", "web dev"],
+        "fullstack":         ["fullstack", "full-stack", "full stack"],
+        "genai":             ["ai", "ml", "machine learning", "llm", "genai", "nlp", "data science", "deep learning", "agent", "prompt", "rag"],
+        "fintech":           ["fintech", "quant", "trading", "payments", "banking", "financial", "risk", "capital", "ledger", "credit", "stripe", "razorpay"],
+        "software_engineer": ["software engineer", "sde", "swe", "software developer", "new grad", "graduate engineer"],
+        "sales":             ["sales", "solutions engineer", "pre-sales", "solutions architect"],
+        "data":              ["data engineer", "data analyst", "analytics", "etl", "pipeline", "bi "],
+        "product":           ["product manager", "product owner", "pm "],
+        "design":            ["designer", "ux design", "ui design"],
     }
 
     role_lower = role_title.lower()
@@ -99,19 +132,12 @@ def _run_analysis(job_id: str, user_id: str, parsed_job, raw_jd: str, use_groq: 
             .eq("user_id", user_id).order("created_at", desc=True).limit(15).execute()
 
         resumes = resumes_resp.data or []
+        active_resumes = _filter_active_scoring_resumes(resumes, user_profile)
 
-        # Pick the best-matching resume by technical overlap & specialization
+        # Pick the best-matching Primary resume by technical overlap & specialization
         req_skills = getattr(parsed_job, "required_skills", []) or []
-        best_resume_id, best_resume_text = _pick_best_resume(resumes, parsed_job.role_title, req_skills, raw_jd)
-
-        # Build a combined summary of all resumes for scoring context (LLM sees all types)
-        if resumes:
-            resume_summary = "\n".join(
-                [f"[{r.get('target_type', 'general')}]: {r.get('skills_summary', '')}"
-                 for r in resumes if r.get("skills_summary")]
-            )
-        else:
-            resume_summary = "Software Engineering Candidate. Experience with Python, JavaScript/React, SQL, REST APIs, Git."
+        best_resume_id, best_resume_text = _pick_best_resume(active_resumes, parsed_job.role_title, req_skills, raw_jd)
+        resume_summary = _build_scoring_resume_summary(active_resumes, best_resume_id, best_resume_text)
 
         # Run match scoring
         fit_report = score_match(parsed_job, user_profile, resume_summary, use_groq=use_groq)
@@ -165,16 +191,10 @@ def run_instant_deterministic_analysis(job_id: str, user_id: str, parsed_job, ra
                 .eq("user_id", user_id).order("created_at", desc=True).limit(15).execute()
             resumes = resumes_resp.data or []
 
+        active_resumes = _filter_active_scoring_resumes(resumes, user_profile)
         req_skills = getattr(parsed_job, "required_skills", []) or []
-        best_resume_id, _ = _pick_best_resume(resumes, parsed_job.role_title, req_skills, raw_jd)
-
-        if resumes:
-            resume_summary = "\n".join(
-                [f"[{r.get('target_type', 'general')}]: {r.get('skills_summary', '')}"
-                 for r in resumes if r.get("skills_summary")]
-            )
-        else:
-            resume_summary = "Software Engineering Candidate. Experience with Python, JavaScript/React, SQL, REST APIs, Git."
+        best_resume_id, best_resume_text = _pick_best_resume(active_resumes, parsed_job.role_title, req_skills, raw_jd)
+        resume_summary = _build_scoring_resume_summary(active_resumes, best_resume_id, best_resume_text)
 
         fit_report = score_match_deterministic(parsed_job, user_profile, resume_summary)
         analysis_insert = {

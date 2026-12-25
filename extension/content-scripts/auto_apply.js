@@ -26,7 +26,50 @@
   let lastResumeAttached = false;
   let isSolvingAI = false;
   let isRunningCycle = false;
+  let lastFillSnapshots = [];
   let qidCounter = 0;
+
+  const undoLastFill = () => {
+    if (!lastFillSnapshots.length) return 0;
+    let restored = 0;
+    for (let i = lastFillSnapshots.length - 1; i >= 0; i--) {
+      const snap = lastFillSnapshots[i];
+      const el = snap.el;
+      if (!el) continue;
+      try {
+        if (snap.type === 'select') {
+          el.selectedIndex = snap.prevIndex;
+          dispatchControlEvents(el);
+        } else if (snap.type === 'radio') {
+          if (el.tagName === 'INPUT') {
+            el.checked = snap.prevChecked;
+            dispatchControlEvents(el);
+          } else {
+            el.setAttribute?.('aria-checked', snap.prevChecked ? 'true' : 'false');
+          }
+        } else if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true') {
+          el.textContent = snap.prevValue;
+          dispatchControlEvents(el);
+        } else {
+          const proto = Object.getPrototypeOf(el);
+          const setter =
+            Object.getOwnPropertyDescriptor(proto, 'value')?.set ||
+            Object.getOwnPropertyDescriptor(el, 'value')?.set;
+          if (setter) setter.call(el, snap.prevValue);
+          else el.value = snap.prevValue;
+          dispatchControlEvents(el);
+        }
+        el.style.outline = snap.prevOutline || '';
+        el.style.backgroundColor = snap.prevBg || '';
+        restored++;
+      } catch (e) {
+        // noop
+      }
+    }
+    lastFillSnapshots = [];
+    lastFilledCount = 0;
+    return restored;
+  };
 
   // ---------------------------------------------------------------------------
   // Utilities: HTML escaping, Shadow DOM deep query, visibility, native setters
@@ -562,36 +605,38 @@
   // Core Field Matchers (ordered specific -> general to prevent collisions)
   // ---------------------------------------------------------------------------
 
+  const NOT_OTHER_PERSON = /company|employer|school|university|college|refer|recruiter|manager|supervisor|emergency|friend|spouse|parent|guardian|hiring|hr\b/i;
+  const NOT_OTHER_LOCATION = /company|employer|school|university|college|office|work\s*location|preferred|relocat|visa|citizen|passport|birth|origin|ip\s*address|wallet|billing|shipping|emergency/i;
+  const NOT_SKILL_YOE = /\b(with|in|using|of)\s+(python|java|javascript|typescript|react|node|sql|aws|gcp|azure|docker|kubernetes|k8s|go|rust|c\+\+|ml|ai|llm|sales|marketing|excel)\b/i;
+
   const buildTextMatchers = (data, fullName) => [
-    { key: 'first_name', test: /first.*name|given.*name|\bfname\b|forename|legalnametablesection.*first|candidate.*first/i, value: data.first_name },
-    { key: 'last_name', test: /last.*name|family.*name|surname|\blname\b|legalnametablesection.*last|candidate.*last/i, value: data.last_name },
-    { key: 'email', test: /\be[\s-]?mail\b/i, value: data.email },
+    { key: 'first_name', test: /first.*name|given.*name|\bfname\b|forename|legalnametablesection.*first|candidate.*first/i, guard: (h) => !NOT_OTHER_PERSON.test(h), value: data.first_name },
+    { key: 'last_name', test: /last.*name|family.*name|surname|\blname\b|legalnametablesection.*last|candidate.*last/i, guard: (h) => !NOT_OTHER_PERSON.test(h), value: data.last_name },
+    { key: 'email', test: /\be[\s-]?mail\b/i, guard: (h) => !NOT_OTHER_PERSON.test(h), value: data.email },
     { key: 'phone_cc', test: /country\s*code|dial\s*code|phone.*prefix/i, value: data.phone_country_code },
-    { key: 'phone', test: /phone|mobile|contact.*number|\bcell\b|telephone/i, value: data.phone },
+    { key: 'phone', test: /phone|mobile|contact.*number|\bcell\b|telephone/i, guard: (h) => !NOT_OTHER_PERSON.test(h), value: data.phone },
     { key: 'linkedin', test: /linkedin|\bli\b.*url/i, value: data.linkedin_url },
     { key: 'github', test: /github|\bgit\b.*url|\bgh\b.*profile/i, value: data.github_url },
-    { key: 'portfolio', test: /portfolio|website|personal.*url|\bblog\b|web.*site/i, value: data.portfolio_url || data.github_url },
+    { key: 'portfolio', test: /portfolio|personal\s*(website|url|site)|your\s*website/i, value: data.portfolio_url },
     { key: 'twitter', test: /twitter|x\.com/i, value: data.twitter_url },
-    { key: 'postal', test: /postal|\bzip\b|pincode|pin.*code/i, value: data.postal_code },
-    { key: 'city', test: /\bcity\b|current.*location|location.*city/i, value: data.city || data.location },
-    { key: 'state', test: /\bstate\b|province|\bregion\b/i, value: data.state },
-    { key: 'country', test: /\bcountry\b|nationality/i, value: data.country },
-    { key: 'address', test: /street|mailing.*address|\baddress\b(?!.*e[\s-]?mail)/i, value: data.location },
-    { key: 'school', test: /school|university|college|institution/i, value: data.school },
+    { key: 'postal', test: /postal|\bzip\b|pincode|pin.*code/i, guard: (h) => !NOT_OTHER_LOCATION.test(h), value: data.postal_code },
+    { key: 'city', test: /\bcity\b|current.*location|location.*city/i, guard: (h) => !NOT_OTHER_LOCATION.test(h), value: data.city || data.location },
+    { key: 'state', test: /\bstate\b|province|\bregion\b/i, guard: (h) => !NOT_OTHER_LOCATION.test(h), value: data.state },
+    { key: 'country', test: /\bcountry\b|nationality/i, guard: (h) => !NOT_OTHER_LOCATION.test(h) && !/phone.*country|country.*code/i.test(h), value: data.country },
+    { key: 'address', test: /street\s*address|residential\s*address|home\s*address|mailing\s*address|current\s*address/i, guard: (h) => !NOT_OTHER_LOCATION.test(h) && !/e[\s-]?mail/i.test(h), value: data.location },
+    { key: 'school', test: /school|university|college|institution/i, guard: (h) => !/high\s*school|secondary|10th|12th|middle\s*school|elementary/i.test(h), value: data.school },
     { key: 'degree', test: /\bdegree\b|qualification|study.*level/i, value: data.degree },
     { key: 'major', test: /\bmajor\b|discipline|field.*study|specialization/i, value: data.major },
-    { key: 'grad_year', test: /grad.*year|end.*date|completion.*year|year.*pass/i, value: data.grad_year },
-    { key: 'gpa', test: /\bgpa\b|\bcgpa\b|\bgrade\b|percentage/i, value: data.gpa },
-    { key: 'current_company', test: /current.*company|recent.*company|\bemployer\b|current.*org/i, value: data.current_company },
-    { key: 'current_title', test: /current.*title|job.*title|designation|current.*role/i, value: data.current_title },
-    { key: 'yoe', test: /years.*exp|total.*exp|work.*exp/i, value: data.years_of_experience },
-    { key: 'notice', test: /notice.*period|availability|available.*start/i, value: data.notice_period },
-    { key: 'expected_salary', test: /expected.*salary|expected.*ctc|desired.*salary|salary.*expectation/i, value: data.expected_salary },
-    { key: 'current_salary', test: /current.*salary|current.*ctc/i, value: data.current_salary },
+    { key: 'grad_year', test: /grad(uation)?\s*(year|date)|expected\s*graduation|completion\s*year|year\s*of\s*(passing|graduation)/i, value: data.grad_year },
+    { key: 'gpa', test: /\b(c?gpa|grade\s*point)\b/i, value: data.gpa },
+    { key: 'current_company', test: /(current|most\s*recent|present)\s*(company|employer|organization|org)/i, value: data.current_company && String(data.current_company).length <= 45 ? data.current_company : '' },
+    { key: 'current_title', test: /(current|most\s*recent|present)\s*(job\s*)?(title|role|designation|position)/i, value: data.current_title && String(data.current_title).length <= 55 ? data.current_title : '' },
+    { key: 'yoe', test: /(total|overall)\s*years?\s*(of\s*)?(work\s*)?exp|years?\s*of\s*(professional|work|industry)\s*exp/i, guard: (h) => !NOT_SKILL_YOE.test(h), value: data.years_of_experience },
+    { key: 'notice', test: /notice\s*period/i, value: data.notice_period },
     {
       key: 'full_name',
       test: /\bfull\s*name\b|\bcandidate\s*name\b|\blegal\s*name\b|\byour\s*name\b|\bname\b/i,
-      guard: (h) => !/company|school|university|refer|employer|friend|recruiter|manager|file|user|project/i.test(h),
+      guard: (h) => !NOT_OTHER_PERSON.test(h) && !/file|user|project/i.test(h),
       value: fullName
     }
   ];
@@ -641,8 +686,22 @@
     let filledCount = 0;
     const customQuestions = [];
     const seenQEls = new Set();
+    lastFillSnapshots = [];
     const fullName = data.full_name || `${data.first_name || ''} ${data.last_name || ''}`.trim();
     const matchers = buildTextMatchers(data, fullName);
+
+    const recordSnapshot = (el, type = 'text') => {
+      if (!el) return;
+      lastFillSnapshots.push({
+        el,
+        type,
+        prevValue: getCurrentValue(el),
+        prevIndex: typeof el.selectedIndex === 'number' ? el.selectedIndex : -1,
+        prevChecked: type === 'radio' ? Boolean(el.checked || el.getAttribute?.('aria-checked') === 'true') : false,
+        prevOutline: el.style?.outline || '',
+        prevBg: el.style?.backgroundColor || ''
+      });
+    };
 
     const recordCustomQuestion = (el, hints, fieldType, options = null) => {
       if (seenQEls.has(el)) return;
@@ -684,24 +743,43 @@
 
       if (isTextarea) {
         const combined = `${hints.direct} ${hints.singleFieldContainer}`;
-        if (/cover|letter|additional\s*(info|comment|note)|summary/i.test(combined) && data.cover_letter) {
+        if (
+          data.cover_letter &&
+          !/the organization/i.test(data.cover_letter) &&
+          /\bcover\s*letter\b/i.test(combined)
+        ) {
+          recordSnapshot(el, 'text');
           if (setNativeValue(el, data.cover_letter)) filledCount++;
-        } else if (/why.*(join|work|company|interest|us)|motivat|fit/i.test(combined) && (data.why_company_pitch || data.cover_letter)) {
-          if (setNativeValue(el, data.why_company_pitch || data.cover_letter)) filledCount++;
+          else lastFillSnapshots.pop();
+        } else if (
+          data.why_company_pitch &&
+          !/the organization/i.test(data.why_company_pitch) &&
+          /\bwhy\s+(do\s+you|are\s+you|this\s+company|join|work\s+(at|for|with))\b/i.test(combined)
+        ) {
+          recordSnapshot(el, 'text');
+          if (setNativeValue(el, data.why_company_pitch)) filledCount++;
+          else lastFillSnapshots.pop();
         } else {
           recordCustomQuestion(el, hints, 'textarea');
         }
         continue;
       }
 
-      // Direct type checks for email/tel first
+      // Direct type checks for email/tel first (guarded against other-person fields)
+      const elType = (el.type || '').toLowerCase();
       let matched = null;
-      if ((el.type || '').toLowerCase() === 'email' && data.email) {
+      if (elType === 'email' && data.email && !NOT_OTHER_PERSON.test(`${hints.direct} ${hints.singleFieldContainer}`)) {
         matched = { value: data.email };
-      } else if ((el.type || '').toLowerCase() === 'tel' && data.phone && !/country\s*code|dial/i.test(hints.direct)) {
+      } else if (
+        elType === 'tel' &&
+        data.phone &&
+        !/country\s*code|dial/i.test(hints.direct) &&
+        !NOT_OTHER_PERSON.test(`${hints.direct} ${hints.singleFieldContainer}`)
+      ) {
         matched = { value: data.phone };
       } else {
         for (const m of matchers) {
+          if (m.key === 'grad_year' && (elType === 'date' || elType === 'month')) continue;
           if (m.guard && !m.guard(hints.direct || hints.singleFieldContainer)) continue;
           if (m.test.test(hints.direct)) {
             matched = m;
@@ -710,6 +788,7 @@
         }
         if (!matched && hints.singleFieldContainer) {
           for (const m of matchers) {
+            if (m.key === 'grad_year' && (elType === 'date' || elType === 'month')) continue;
             if (m.guard && !m.guard(hints.singleFieldContainer)) continue;
             if (m.test.test(hints.singleFieldContainer)) {
               matched = m;
@@ -720,10 +799,12 @@
       }
 
       if (matched && matched.value) {
+        recordSnapshot(el, 'text');
         if (setNativeValue(el, matched.value)) filledCount++;
-      } else if (!matched && ['text', 'number', 'url', ''].includes((el.type || '').toLowerCase())) {
+        else lastFillSnapshots.pop();
+      } else if (!matched && ['text', 'number', 'url', ''].includes(elType)) {
         if (hints.label.length >= 8) {
-          recordCustomQuestion(el, hints, (el.type || '').toLowerCase() === 'number' ? 'number' : 'text');
+          recordCustomQuestion(el, hints, elType === 'number' ? 'number' : 'text');
         }
       }
     }
@@ -740,6 +821,7 @@
       if (target) {
         const idx = findBestOptionIndex(optTexts, target.value, target.synonyms);
         if (idx >= 0 && sel.selectedIndex !== idx) {
+          recordSnapshot(sel, 'select');
           sel.selectedIndex = idx;
           dispatchControlEvents(sel);
           highlightField(sel);
@@ -804,6 +886,7 @@
         if (targetRx.test(label.trim())) {
           const isChecked = r.checked || r.getAttribute?.('aria-checked') === 'true';
           if (!isChecked) {
+            recordSnapshot(r, 'radio');
             if (r.tagName === 'INPUT') {
               r.checked = true;
               r.click?.();
@@ -819,18 +902,7 @@
       }
     }
 
-    // --- 6. Consent / Terms Checkboxes (never clicks Submit/Apply) ---
-    const checkboxes = queryAllDeep('input[type="checkbox"]');
-    for (const cb of checkboxes) {
-      if (!isVisible(cb) || cb.checked) continue;
-      const hints = getFieldHints(cb);
-      if (/terms|privacy|consent|agree|acknowledge|certify|declaration/i.test(`${hints.direct} ${hints.singleFieldContainer}`)) {
-        cb.checked = true;
-        cb.click?.();
-        dispatchControlEvents(cb);
-        filledCount++;
-      }
-    }
+    // NOTE: Checkboxes (terms/consent/privacy/marketing) are intentionally NEVER auto-checked.
 
     lastFilledCount = filledCount;
     lastResumeAttached = resumeAttached;
@@ -1014,6 +1086,12 @@
     fillBtn.style.cssText =
       'background:#F3EFE7;color:#0A0A0C;border:none;border-radius:999px;padding:7px 15px;font-weight:600;font-size:11px;cursor:pointer;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);font-family:inherit;display:inline-flex;align-items:center;gap:4px;';
 
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.innerText = '↩ Undo';
+    undoBtn.title = 'Restore all fields changed by the last auto-fill';
+    undoBtn.style.cssText = `background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.35);border-radius:999px;padding:7px 12px;font-weight:600;font-size:11px;cursor:pointer;white-space:nowrap;display:${lastFillSnapshots.length > 0 ? 'inline-flex' : 'none'};align-items:center;gap:4px;font-family:inherit;`;
+
     const aiBtn = document.createElement('button');
     aiBtn.type = 'button';
     aiBtn.innerText = `✨ AI Answer (${customQuestions.length})`;
@@ -1029,10 +1107,21 @@
         const msg = `Filled ${res.filledCount}${res.resumeAttached ? ' · 📎 Resume' : ''}`;
         sc.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#5EEAA8;box-shadow:0 0 6px #5EEAA8;"></span><span style="color:#5EEAA8;font-weight:600;">${escapeHtml(msg)}</span>`;
       }
+      undoBtn.style.display = lastFillSnapshots.length > 0 ? 'inline-flex' : 'none';
       if (res.customQuestions.length > 0) {
         aiBtn.style.display = 'inline-flex';
         aiBtn.disabled = false;
         aiBtn.innerText = `✨ AI Answer (${res.customQuestions.length})`;
+      }
+    };
+
+    undoBtn.onclick = () => {
+      const restored = undoLastFill();
+      undoBtn.style.display = 'none';
+      fillBtn.innerText = '⚡ Auto-Fill Form';
+      const sc = document.getElementById('jobcopilot-hud-status');
+      if (sc) {
+        sc.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:#f59e0b;"></span><span style="color:#fde68a;font-weight:600;">Undid ${restored} fields</span>`;
       }
     };
 
@@ -1064,6 +1153,7 @@
 
     hud.appendChild(statusDiv);
     hud.appendChild(fillBtn);
+    hud.appendChild(undoBtn);
     hud.appendChild(aiBtn);
     hud.appendChild(closeBtn);
   };
@@ -1097,13 +1187,15 @@
   // Expose unified global engine hook for popup.js delegation across all frames & sites
   window.__JOBCOPILOT_ENGINE__ = {
     executeAutoFill,
+    undoLastFill,
     solveCustomQuestionsWithAI,
     solveAllCustomQuestions,
     runFullCycle,
     getState: () => ({
       filledCount: lastFilledCount,
       resumeAttached: lastResumeAttached,
-      customQuestionsCount: lastCustomQuestions.length
+      customQuestionsCount: lastCustomQuestions.length,
+      canUndo: lastFillSnapshots.length > 0
     })
   };
 
@@ -1147,21 +1239,14 @@
 
         if (response && response.success && response.data && response.data.enabled) {
           cachedData = response.data;
-          await runFullCycle(cachedData, false);
+          // Strictly opt-in: mount HUD in "Ready" state without silently auto-filling fields on page load
+          mountHudWidget(cachedData, 0, [], false);
 
-          // SPA delayed retries for late-mounting React/Workday/Ashby forms
-          setTimeout(() => {
-            if (cachedData) runFullCycle(cachedData, false);
-          }, 800);
-          setTimeout(() => {
-            if (cachedData) runFullCycle(cachedData, false);
-          }, 2200);
-
-          // Debounced MutationObserver for multi-step ATS wizards
+          // Keep HUD mounted cleanly if multi-step SPA forms mount after initial load (never auto-fills)
           if (typeof MutationObserver !== 'undefined' && document.body) {
             let mutTimer = null;
             const obs = new MutationObserver((mutations) => {
-              if (!cachedData || isRunningCycle || isSolvingAI) return;
+              if (!cachedData || document.getElementById('jobcopilot-autofill-hud')) return;
               const addedFormNode = mutations.some((m) =>
                 Array.from(m.addedNodes || []).some(
                   (n) => n.nodeType === 1 && (n.matches?.(FILLABLE_SELECTOR) || n.querySelector?.(FILLABLE_SELECTOR))
@@ -1170,7 +1255,9 @@
               if (!addedFormNode) return;
               clearTimeout(mutTimer);
               mutTimer = setTimeout(() => {
-                runFullCycle(cachedData, false);
+                if (cachedData && !document.getElementById('jobcopilot-autofill-hud')) {
+                  mountHudWidget(cachedData, 0, [], false);
+                }
               }, 750);
             });
             obs.observe(document.body, { childList: true, subtree: true });

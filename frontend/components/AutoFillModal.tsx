@@ -32,6 +32,35 @@ interface AutoFillModalProps {
   onMarkApplied?: () => void
 }
 
+function normalizeExternalApplyUrl(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return ''
+  const val = raw.trim()
+  if (!val || /\s/.test(val)) return ''
+  const lower = val.toLowerCase()
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('mailto:') ||
+    lower.startsWith('file:') ||
+    lower.startsWith('blob:')
+  ) {
+    return ''
+  }
+  const candidate = lower.startsWith('http://') || lower.startsWith('https://')
+    ? val
+    : /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(val)
+      ? `https://${val}`
+      : ''
+  if (!candidate) return ''
+  try {
+    const parsed = new URL(candidate)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    return parsed.toString()
+  } catch {
+    return ''
+  }
+}
+
 export default function AutoFillModal({
   isOpen,
   onClose,
@@ -44,6 +73,13 @@ export default function AutoFillModal({
   const [activeTab, setActiveTab] = useState<'kit' | 'pitch' | 'browser'>('kit')
   const { fetch: apiFetch, isLoaded, isSignedIn } = useApiClient()
 
+  // Extract rawPayload safely before hooks (never return early before hooks!)
+  const rawPayload = data ? (data.autofill || data) : {}
+  const targetJobId = rawPayload?.job_id || rawPayload?.id || ''
+  const targetUrl = normalizeExternalApplyUrl(
+    rawPayload?.effective_apply_url || rawPayload?.apply_url || rawPayload?.official_apply_url || rawPayload?.url || ''
+  )
+
   // Fetch candidate profile for auto-fill enrichment
   const { data: profile } = useQuery({
     queryKey: ['profile'],
@@ -55,61 +91,65 @@ export default function AutoFillModal({
     },
   })
 
+  // Auto-fetch full auto-fill packet whenever modal is opened with a bare job object
+  const { data: fetchedPacket, isFetching: isFetchingPacket } = useQuery({
+    queryKey: ['autofill_packet', targetJobId, targetUrl],
+    enabled:
+      isOpen &&
+      !!data &&
+      isLoaded &&
+      !!isSignedIn &&
+      !rawPayload?.autofill_script &&
+      Boolean(targetJobId || targetUrl),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const params = new URLSearchParams()
+      if (targetUrl) params.set('url', targetUrl)
+      if (targetJobId) params.set('job_id', String(targetJobId))
+      const res = await apiFetch(`/api/auto-apply/data?${params.toString()}`)
+      if (!res.ok) return null
+      return res.json()
+    },
+  })
+
+  // Merge fetched packet -> rawPayload -> user profile (no hardcoded personal data)
+  const payload = useMemo(() => {
+    const merged = fetchedPacket ? { ...rawPayload, ...fetchedPacket } : { ...rawPayload }
+    const firstName = merged.first_name || profile?.first_name || ''
+    const lastName = merged.last_name || profile?.last_name || ''
+    const fullName = merged.full_name || `${firstName} ${lastName}`.trim()
+    const email = merged.email || profile?.email || ''
+    const phone = merged.phone || profile?.phone || ''
+    const location = merged.location || profile?.base_location || ''
+    const linkedin = merged.linkedin_url || profile?.linkedin_url || ''
+    const github = merged.github_url || profile?.github_url || ''
+    const portfolio = merged.portfolio_url || profile?.portfolio_url || ''
+    const applyLink = normalizeExternalApplyUrl(
+      merged.effective_apply_url || merged.apply_url || merged.official_apply_url || merged.url || ''
+    )
+    return {
+      ...merged,
+      apply_url: applyLink,
+      first_name: firstName,
+      last_name: lastName,
+      full_name: fullName,
+      email,
+      phone,
+      location,
+      linkedin_url: linkedin,
+      github_url: github,
+      portfolio_url: portfolio,
+      school: merged.school || '',
+      degree: merged.degree || '',
+      current_title: merged.current_title || '',
+      notice_period: merged.notice_period || '',
+      expected_salary: merged.expected_salary || '',
+      authorized_to_work: merged.authorized_to_work || '',
+    }
+  }, [rawPayload, fetchedPacket, profile])
+
   if (!isOpen || !data) return null
 
-  const rawPayload = data.autofill || data
-
-  // Merge candidate profile with payload
-  const payload = useMemo(() => {
-    if (isSignedIn && profile) {
-      const firstName = rawPayload.first_name || profile.first_name || 'Shreyansh'
-      const lastName = rawPayload.last_name || profile.last_name || 'Bhadani'
-      const fullName = rawPayload.full_name || `${firstName} ${lastName}`.trim()
-      const email = rawPayload.email || profile.email || 'shreyanshbhadani@gmail.com'
-      const phone = rawPayload.phone || profile.phone || '8377074973'
-      const location = rawPayload.location || profile.base_location || 'Noida, Delhi NCR, India'
-      const linkedin = rawPayload.linkedin_url || profile.linkedin_url || 'https://linkedin.com/in/shreyansh-bhadani-77bb28329'
-      const github = rawPayload.github_url || profile.github_url || 'https://github.com/error404en'
-      const portfolio = rawPayload.portfolio_url || profile.portfolio_url || 'https://shreyansh-37.vercel.app/'
-      return {
-        ...rawPayload,
-        first_name: firstName,
-        last_name: lastName,
-        full_name: fullName,
-        email,
-        phone,
-        location,
-        linkedin_url: linkedin,
-        github_url: github,
-        portfolio_url: portfolio,
-        school: rawPayload.school || 'Jaypee Institute of Information Technology (JIIT)',
-        degree: rawPayload.degree || 'B.Tech Computer Science',
-        current_title: rawPayload.current_title || 'Software Development Engineer Intern',
-        notice_period: rawPayload.notice_period || 'Immediate / 2027 Graduate',
-        expected_salary: rawPayload.expected_salary || '6,00,000 INR (Baseline Floor)',
-        authorized_to_work: true,
-      }
-    }
-    // Generic sample data when not signed in
-    return {
-      ...rawPayload,
-      first_name: rawPayload.first_name || 'Alex',
-      last_name: rawPayload.last_name || 'Morgan',
-      full_name: rawPayload.full_name || 'Alex Morgan',
-      email: rawPayload.email || 'alex.morgan@example.com',
-      phone: rawPayload.phone || '+1 (555) 019-2834',
-      location: rawPayload.location || 'Bengaluru, India',
-      linkedin_url: rawPayload.linkedin_url || 'https://linkedin.com/in/alex-morgan',
-      github_url: rawPayload.github_url || 'https://github.com/alex-morgan',
-      portfolio_url: rawPayload.portfolio_url || 'https://alexmorgan.dev',
-      school: rawPayload.school || 'Indian Institute of Technology',
-      degree: rawPayload.degree || 'B.Tech Computer Science',
-      current_title: rawPayload.current_title || 'Software Engineer Intern',
-      notice_period: rawPayload.notice_period || 'Immediate',
-      expected_salary: rawPayload.expected_salary || '6,00,000 INR (Baseline Floor)',
-      authorized_to_work: true,
-    }
-  }, [rawPayload, isSignedIn, profile])
   const applyUrl = payload.apply_url || ''
   const company = payload.company || 'Target Company'
   const roleTitle = payload.role_title || 'Software Engineer'
@@ -187,7 +227,7 @@ export default function AutoFillModal({
     { key: 'current_title', label: 'Current Designation', value: payload.current_title, icon: User },
     { key: 'notice_period', label: 'Notice Period', value: payload.notice_period, icon: Zap },
     { key: 'expected_salary', label: 'Expected Compensation', value: payload.expected_salary ? `₹${payload.expected_salary}` : '', icon: Zap },
-    { key: 'work_auth', label: 'Work Auth & Sponsorship', value: payload.authorized_to_work ? `Authorized: Yes | Sponsor: ${payload.requires_sponsorship || 'No'}` : '', icon: CheckCircle2 },
+    { key: 'work_auth', label: 'Work Auth & Sponsorship', value: (typeof payload.authorized_to_work === 'string' ? payload.authorized_to_work.trim() : payload.authorized_to_work === true) ? `Authorized: ${payload.authorized_to_work === true ? 'Yes' : payload.authorized_to_work} | Sponsor: ${payload.requires_sponsorship || 'Not set'}` : '', icon: CheckCircle2 },
   ]
 
   const missingCoreIdentity = !payload.first_name || !payload.email || !payload.phone
@@ -240,7 +280,7 @@ export default function AutoFillModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {applyUrl && (
+            {applyUrl ? (
               <button
                 type="button"
                 onClick={handleLaunchAndCopyScript}
@@ -250,6 +290,16 @@ export default function AutoFillModal({
                 <span>Open Portal & Copy Auto-Fill</span>
                 <ExternalLink className="w-3 h-3" />
               </button>
+            ) : (
+              <a
+                href={`https://www.google.com/search?q=${encodeURIComponent(`${company} ${roleTitle} careers apply`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-3.5 py-1.5 rounded-lg text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Search Official Portal</span>
+              </a>
             )}
             {onMarkApplied && (
               <button
@@ -441,6 +491,12 @@ export default function AutoFillModal({
 
           {activeTab === 'pitch' && (
             <div className="space-y-4">
+              {isFetchingPacket && !payload.why_company_pitch && !payload.cover_letter && (
+                <div className="p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-300 flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Preparing tailored pitch & auto-fill script...</span>
+                </div>
+              )}
               {/* Short Why Company Pitch */}
               <div className="p-4 rounded-2xl bg-zinc-950/70 border border-zinc-800/80 space-y-2">
                 <div className="flex items-center justify-between">
@@ -450,15 +506,16 @@ export default function AutoFillModal({
                   </span>
                   <button
                     type="button"
+                    disabled={!payload.why_company_pitch}
                     onClick={() => copyText('why_pitch', payload.why_company_pitch)}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {copiedKey === 'why_pitch' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedKey === 'why_pitch' ? 'Copied!' : 'Copy Answer'}</span>
                   </button>
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap">
-                  {payload.why_company_pitch}
+                  {payload.why_company_pitch || (isFetchingPacket ? 'Generating tailored pitch...' : 'Open a specific job from your Feed or Studio to generate a company-specific pitch & cover letter.')}
                 </p>
               </div>
 
@@ -471,15 +528,16 @@ export default function AutoFillModal({
                   </span>
                   <button
                     type="button"
+                    disabled={!payload.cover_letter}
                     onClick={() => copyText('cover_letter', payload.cover_letter)}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {copiedKey === 'cover_letter' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedKey === 'cover_letter' ? 'Copied!' : 'Copy Cover Letter'}</span>
                   </button>
                 </div>
                 <pre className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap font-sans max-h-56 overflow-y-auto pr-2">
-                  {payload.cover_letter}
+                  {payload.cover_letter || (isFetchingPacket ? 'Generating tailored cover letter...' : 'Open a specific job from your Feed or Studio to generate a company-specific pitch & cover letter.')}
                 </pre>
               </div>
             </div>
@@ -487,6 +545,12 @@ export default function AutoFillModal({
 
           {activeTab === 'browser' && (
             <div className="space-y-4">
+              {isFetchingPacket && !payload.autofill_script && (
+                <div className="p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-300 flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Preparing tailored pitch & auto-fill script...</span>
+                </div>
+              )}
               {/* Option 1: Universal Bookmarklet / Console Script */}
               <div className="p-4 rounded-2xl bg-zinc-950/70 border border-zinc-800/80 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -515,8 +579,9 @@ export default function AutoFillModal({
                   )}
                   <button
                     type="button"
+                    disabled={!payload.autofill_script}
                     onClick={() => copyText('autofill_script', payload.autofill_script)}
-                    className="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {copiedKey === 'autofill_script' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Terminal className="w-3.5 h-3.5 text-indigo-400" />}
                     <span>{copiedKey === 'autofill_script' ? 'Copied Auto-Fill JS' : 'Copy Auto-Fill Console JS'}</span>

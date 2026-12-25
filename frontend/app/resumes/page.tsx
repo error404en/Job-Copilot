@@ -4,32 +4,62 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import {
-  FileText,
   Upload,
   Trash2,
-  Check,
   RefreshCw,
   Star,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
-  ExternalLink,
   X,
   Search,
   ArrowUpRight,
+  Copy,
 } from 'lucide-react'
 import { useApiClient } from '@/lib/useApiClient'
+
+const TRACK_OPTIONS: { value: string; label: string }[] = [
+  { value: 'software_engineer', label: 'Software Engineer' },
+  { value: 'backend', label: 'Backend' },
+  { value: 'fullstack', label: 'Full-Stack' },
+  { value: 'genai', label: 'AI / GenAI' },
+  { value: 'fintech', label: 'FinTech' },
+  { value: 'data', label: 'Data / Analytics' },
+  { value: 'frontend', label: 'Frontend' },
+  { value: 'sales', label: 'Tech Sales' },
+  { value: 'other', label: 'General' },
+]
+
+const TRACK_BADGE_STYLES: Record<string, string> = {
+  software_engineer: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+  backend: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35',
+  fullstack: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
+  genai: 'bg-emerald-500/15 text-[#5EEAA8] border-emerald-500/35',
+  fintech: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+  data: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+  frontend: 'bg-pink-500/15 text-pink-300 border-pink-500/35',
+  sales: 'bg-orange-500/15 text-orange-300 border-orange-500/35',
+  other: 'bg-white/10 text-[#D8D4CA] border-white/20',
+}
+
+function labelForTrack(trackKey?: string, fallbackLabel?: string): string {
+  if (fallbackLabel) return fallbackLabel
+  const hit = TRACK_OPTIONS.find((t) => t.value === (trackKey || '').toLowerCase())
+  return hit ? hit.label : 'Software Engineer'
+}
 
 export default function ResumesPage() {
   const queryClient = useQueryClient()
   const { fetch: apiFetch, isLoaded, isSignedIn } = useApiClient()
 
-  const [primaryResumeId, setPrimaryResumeId] = useState<string | null>(null)
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null)
+  const [highlightedDuplicateId, setHighlightedDuplicateId] = useState<string | null>(null)
+  const [trackFilter, setTrackFilter] = useState<string>('all')
+  const [searchQuery, setSearchQuery] = useState('')
   const [isUploading, setIsUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   // Fetch resumes from backend
   const { data: resumes, isLoading } = useQuery({
@@ -42,34 +72,70 @@ export default function ResumesPage() {
     },
   })
 
-  // Load / initialize primary resume from localStorage
+  // Auto-select first resume when loaded
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('jobcopilot_primary_resume_id')
-      if (saved) {
-        setPrimaryResumeId(saved)
-        setSelectedResumeId(saved)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    if (resumes && resumes.length > 0 && !primaryResumeId) {
-      setPrimaryResumeId(resumes[0].id)
+    if (resumes && resumes.length > 0 && !selectedResumeId) {
       setSelectedResumeId(resumes[0].id)
     }
-  }, [resumes, primaryResumeId])
+  }, [resumes, selectedResumeId])
 
-  const handleSetPrimary = (resume: any) => {
-    setPrimaryResumeId(resume.id)
-    setSelectedResumeId(resume.id)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('jobcopilot_primary_resume_id', resume.id)
-      localStorage.setItem('jobcopilot_primary_resume_title', resume.title || 'Primary Resume.pdf')
-    }
-  }
+  // Clear duplicate pulse highlight after 7s
+  useEffect(() => {
+    if (!highlightedDuplicateId) return
+    const timer = setTimeout(() => setHighlightedDuplicateId(null), 7000)
+    return () => clearTimeout(timer)
+  }, [highlightedDuplicateId])
 
-  // Upload mutation
+  // Toggle Primary in Multi-Primary Resume Pool (backend persisted)
+  const togglePrimaryMutation = useMutation({
+    mutationFn: async ({ id, isPrimary }: { id: string; isPrimary: boolean }) => {
+      const res = await apiFetch(`/api/resumes/${id}/primary`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_primary: isPrimary }),
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body?.detail || 'Failed to update primary resume pool')
+      }
+      return res.json()
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['resumes'] })
+      setSyncSuccessMsg(
+        data.is_primary
+          ? `Added to Primary pool (${data.primary_resume_ids?.length || 1} active for scoring).`
+          : `Removed from Primary pool (${data.primary_resume_ids?.length || 0} active).`
+      )
+      setTimeout(() => setSyncSuccessMsg(null), 3500)
+    },
+    onError: (err: any) => {
+      setUploadError(err.message || 'Could not update primary resume.')
+    },
+  })
+
+  // Update track classification
+  const updateTrackMutation = useMutation({
+    mutationFn: async ({ id, target_type }: { id: string; target_type: string }) => {
+      const res = await apiFetch(`/api/resumes/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_type }),
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body?.detail || 'Failed to update track')
+      }
+      return res.json()
+    },
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ['resumes'] })
+      setSyncSuccessMsg(`Track updated to ${updated.track_label || labelForTrack(updated.target_type)}.`)
+      setTimeout(() => setSyncSuccessMsg(null), 3000)
+    },
+  })
+
+  // Upload mutation (surfaces 409 duplicate errors loudly & highlights existing resume)
   const uploadMutation = useMutation({
     mutationFn: async (file: File) => {
       const formData = new FormData()
@@ -79,19 +145,36 @@ export default function ResumesPage() {
         method: 'POST',
         body: formData,
       })
-      if (!res.ok) throw new Error('Failed to upload resume')
+      if (!res.ok) {
+        const dupId = res.headers.get('X-Duplicate-Resume-Id')
+        const body = await res.json().catch(() => ({}))
+        const err: any = new Error(body?.detail || `Upload failed (HTTP ${res.status})`)
+        err.status = res.status
+        err.duplicateId = dupId || null
+        throw err
+      }
       return res.json()
     },
     onSuccess: (newResume) => {
       setIsUploading(false)
+      setUploadError(null)
+      setHighlightedDuplicateId(null)
       queryClient.invalidateQueries({ queryKey: ['resumes'] })
-      if (!primaryResumeId) {
-        handleSetPrimary(newResume)
-      }
+      if (newResume?.id) setSelectedResumeId(newResume.id)
+      setSyncSuccessMsg(`Uploaded '${newResume?.title || 'Resume'}' cleanly.`)
+      setTimeout(() => setSyncSuccessMsg(null), 4000)
     },
     onError: (err: any) => {
       setIsUploading(false)
       setUploadError(err.message || 'Upload failed')
+      if (err.duplicateId) {
+        setHighlightedDuplicateId(err.duplicateId)
+        setSelectedResumeId(err.duplicateId)
+        setTrackFilter('all')
+        setTimeout(() => {
+          cardRefs.current[err.duplicateId]?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }, 120)
+      }
     },
   })
 
@@ -104,7 +187,7 @@ export default function ResumesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['profile'] })
-      setSyncSuccessMsg('Candidate Auto-Fill profile synced from Primary Resume.')
+      setSyncSuccessMsg('Candidate Auto-Fill profile synced from your resume.')
       setTimeout(() => setSyncSuccessMsg(null), 3500)
     },
   })
@@ -116,221 +199,143 @@ export default function ResumesPage() {
       if (!res.ok) throw new Error('Failed to delete resume')
       return res.json()
     },
-    onSuccess: () => {
+    onSuccess: (_, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ['resumes'] })
+      if (selectedResumeId === deletedId) setSelectedResumeId(null)
     },
   })
 
-  // Document list
+  // Normalized document list (sample items shown ONLY when logged out)
   const docList = useMemo(() => {
-    if (isSignedIn && resumes && Array.isArray(resumes) && resumes.length > 0) {
+    if (isSignedIn) {
+      if (!Array.isArray(resumes)) return []
       return resumes.map((r: any) => {
-        const isPrimary = r.id === primaryResumeId
+        const trackKey = (r.target_type || 'software_engineer').toLowerCase()
+        const trackLabel = labelForTrack(trackKey, r.track_label)
+        const isPrimary = Boolean(r.is_primary)
         return {
           id: r.id,
-          name: r.title || 'Primary_Resume.pdf',
-          tag: isPrimary ? 'Primary' : 'Variant',
-          tagBg: isPrimary ? '#2F3DFF' : 'rgba(255,255,255,0.1)',
-          tagFg: isPrimary ? '#FFFFFF' : '#D8D4CA',
-          meta: isPrimary ? 'Parsed and ready · Used for every fit score' : (r.specialization || 'Tailored track'),
-          border: isPrimary ? 'rgba(140,151,255,0.6)' : 'rgba(255,255,255,0.1)',
+          name: r.title || 'Untitled Resume',
+          trackKey,
+          trackLabel,
+          isPrimary,
+          duplicateOfId: r.duplicate_of_id || null,
+          duplicateOfTitle: r.duplicate_of_title || null,
+          similarityPct: r.similarity_pct || null,
+          meta: r.specialization || `${trackLabel} track`,
           raw: r,
         }
       })
     }
 
-    // Sample documents when logged out
     return [
       {
-        id: 'r1',
-        name: 'Primary_Resume.pdf',
-        tag: 'Primary',
-        tagBg: '#2F3DFF',
-        tagFg: '#FFFFFF',
-        meta: 'Parsed and ready · Used for every fit score',
-        border: 'rgba(140,151,255,0.6)',
+        id: 'sample-swe',
+        name: 'Software_Engineer_Resume.pdf',
+        trackKey: 'software_engineer',
+        trackLabel: 'Software Engineer',
+        isPrimary: true,
+        duplicateOfId: null,
+        duplicateOfTitle: null,
+        similarityPct: null,
+        meta: 'Core Software Engineering & Systems',
         raw: null,
       },
       {
-        id: 'r2',
-        name: 'Backend_Focus.pdf',
-        tag: 'Variant',
-        tagBg: 'rgba(255,255,255,0.1)',
-        tagFg: '#D8D4CA',
-        meta: 'Tailored for backend and distributed systems',
-        border: 'rgba(255,255,255,0.1)',
+        id: 'sample-ai',
+        name: 'AI_Engineer_Resume.pdf',
+        trackKey: 'genai',
+        trackLabel: 'AI / GenAI',
+        isPrimary: true,
+        duplicateOfId: null,
+        duplicateOfTitle: null,
+        similarityPct: null,
+        meta: 'RAG & Semantic Knowledge Retrieval',
         raw: null,
       },
       {
-        id: 'r3',
-        name: 'AI_Engineer_Focus.pdf',
-        tag: 'Variant',
-        tagBg: 'rgba(255,255,255,0.1)',
-        tagFg: '#D8D4CA',
-        meta: 'Tailored for AI and LLM pipeline engineering',
-        border: 'rgba(255,255,255,0.1)',
+        id: 'sample-fintech',
+        name: 'FinTech_Engineer_Resume.pdf',
+        trackKey: 'fintech',
+        trackLabel: 'FinTech',
+        isPrimary: false,
+        duplicateOfId: null,
+        duplicateOfTitle: null,
+        similarityPct: null,
+        meta: 'FinTech, Payments & Quantitative Systems',
         raw: null,
       },
     ]
-  }, [isSignedIn, resumes, primaryResumeId])
+  }, [isSignedIn, resumes])
 
-  // Active selected resume
+  const primaryPool = useMemo(() => docList.filter((d) => d.isPrimary), [docList])
+  const primaryTracks = useMemo(
+    () => Array.from(new Set(primaryPool.map((d) => d.trackLabel))),
+    [primaryPool]
+  )
+  const duplicateCount = useMemo(() => docList.filter((d) => Boolean(d.duplicateOfTitle)).length, [docList])
+
+  const availableTrackCounts = useMemo(() => {
+    const counts: Record<string, { label: string; count: number }> = {}
+    docList.forEach((d) => {
+      if (!counts[d.trackKey]) {
+        counts[d.trackKey] = { label: d.trackLabel, count: 0 }
+      }
+      counts[d.trackKey].count += 1
+    })
+    return Object.entries(counts).sort((a, b) => b[1].count - a[1].count)
+  }, [docList])
+
+  const filteredDocs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return docList.filter((d) => {
+      if (trackFilter === 'primary' && !d.isPrimary) return false
+      if (trackFilter === 'duplicates' && !d.duplicateOfTitle) return false
+      if (trackFilter !== 'all' && trackFilter !== 'primary' && trackFilter !== 'duplicates' && d.trackKey !== trackFilter) {
+        return false
+      }
+      if (q) {
+        const hay = `${d.name} ${d.trackLabel} ${d.meta} ${d.raw?.skills_summary || ''} ${(d.raw?.key_skills || []).join(' ')}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [docList, trackFilter, searchQuery])
+
   const activeDoc = useMemo(() => {
-    return docList.find((d) => d.id === selectedResumeId) || docList[0]
-  }, [docList, selectedResumeId])
+    return (
+      filteredDocs.find((d) => d.id === selectedResumeId) ||
+      docList.find((d) => d.id === selectedResumeId) ||
+      filteredDocs[0] ||
+      docList[0] ||
+      null
+    )
+  }, [filteredDocs, docList, selectedResumeId])
 
-  // Extracted skills
   const skills = useMemo(() => {
-    const rawSkills = activeDoc.raw?.key_skills
-    if (Array.isArray(rawSkills) && rawSkills.length > 0) {
-      return rawSkills
+    if (!activeDoc) return []
+    if (Array.isArray(activeDoc.raw?.key_skills) && activeDoc.raw.key_skills.length > 0) {
+      return activeDoc.raw.key_skills
     }
-    const title = (activeDoc.name || activeDoc.raw?.title || '').toLowerCase()
-    if (title.includes('sales')) {
-      return ['Technical Sales', 'Solution Architecture', 'Product Demos', 'FastAPI', 'AI Integration', 'Client Discovery', 'API Design', 'Client POCs']
+    if (!isSignedIn) {
+      if (activeDoc.trackKey === 'fintech') return ['Python', 'SQL', 'Payments', 'PostgreSQL', 'Risk Modeling', 'APIs']
+      if (activeDoc.trackKey === 'genai') return ['PyTorch', 'RAG', 'LangChain', 'Qdrant', 'FastAPI', 'LLMs']
+      return ['Python', 'FastAPI', 'React', 'TypeScript', 'PostgreSQL', 'Docker']
     }
-    if (title.includes('full stack') || title.includes('full-stack') || title.includes('ui')) {
-      return ['React', 'Next.js', 'TypeScript', 'Tailwind CSS', 'FastAPI', 'PostgreSQL', 'D3.js', 'Vercel']
-    }
-    if (title.includes('distributed') || title.includes('cloud')) {
-      return ['Distributed Systems', 'Docker', 'PostgreSQL', 'Kafka', 'Microservices', 'Python', 'FastAPI', 'Cloud Scale']
-    }
-    if (title.includes('backend')) {
-      return ['FastAPI', 'Python', 'PostgreSQL', 'REST APIs', 'Microservices', 'Docker', 'Qdrant', 'Supabase']
-    }
-    if (title.includes('applied ai') || title.includes('specialist')) {
-      return ['Applied AI', 'PyTorch', 'Transformers', 'Model Fine-Tuning', 'Python', 'FastAPI', 'Evaluation', 'Groq']
-    }
-    if (title.includes('ai') || title.includes('generative')) {
-      return ['Generative AI', 'RAG', 'LangChain', 'Qdrant', 'PyTorch', 'Prompt Engineering', 'OpenAI GPT-4o', 'Llama 4']
-    }
-    return ['Python', 'FastAPI', 'React', 'TypeScript', 'PostgreSQL', 'Docker', 'REST APIs', 'Git']
-  }, [activeDoc])
+    return []
+  }, [activeDoc, isSignedIn])
 
-  // Extracted projects
   const projects = useMemo(() => {
-    const rawProjects = activeDoc.raw?.parsed_projects
-    if (Array.isArray(rawProjects) && rawProjects.length > 0) {
-      return rawProjects
+    if (!activeDoc) return []
+    if (Array.isArray(activeDoc.raw?.parsed_projects) && activeDoc.raw.parsed_projects.length > 0) {
+      return activeDoc.raw.parsed_projects
     }
-    const title = (activeDoc.name || activeDoc.raw?.title || '').toLowerCase()
-    if (title.includes('sales')) {
-      return [
-        {
-          name: 'Technical Solution Demonstrations',
-          line: 'Designed end-to-end client demonstrations for AI pipelines, explaining system architecture and quantifiable ROI.',
-          url: 'https://github.com/error404en',
-        },
-        {
-          name: 'ATS Integration Architecture',
-          line: 'Authored technical specifications and API bridge workflows for enterprise Greenhouse, Lever, and Workday systems.',
-          url: 'https://github.com/error404en/Job-Copilot',
-        },
-        {
-          name: 'Customer Discovery Prototypes',
-          line: 'Built rapid proof-of-concept prototypes translating customer workflow requirements into verified technical delivery.',
-          url: 'https://github.com/error404en/LitLensAI',
-        },
-      ]
-    }
-    if (title.includes('full stack') || title.includes('full-stack') || title.includes('ui')) {
-      return [
-        {
-          name: 'JobCopilot Platform',
-          line: 'Full-stack application with Next.js, React, TypeScript, FastAPI backend, Supabase Postgres, and live Vercel deployment.',
-          url: 'https://github.com/error404en/Job-Copilot',
-        },
-        {
-          name: 'LitLens AI Academic Portal',
-          line: 'Interactive RAG platform with custom UI, inline citation grounding, hybrid RetrievalCache (<50ms), and Inngest background workers.',
-          url: 'https://github.com/error404en/LitLensAI',
-        },
-        {
-          name: 'Story-SLM Generative Studio',
-          line: 'Full-stack generative studio with Next.js dynamic theme engine, real-time D3.js token visualizer, and FastAPI inference service.',
-          url: 'https://github.com/error404en/SLM-Creative-Story-',
-        },
-      ]
-    }
-    if (title.includes('distributed') || title.includes('cloud')) {
-      return [
-        {
-          name: 'JobCopilot Requisition Engine',
-          line: 'High-throughput asynchronous scraping fleet, multi-provider LLM fallback chain, and PostgreSQL job ingestion pipelines.',
-          url: 'https://github.com/error404en/Job-Copilot',
-        },
-        {
-          name: 'Distributed Document RAG Microservices',
-          line: 'Multi-node vector search architecture over 300+ technical documents with PyMuPDF/OCR ingestion and sub-100ms latency.',
-          url: 'https://github.com/error404en',
-        },
-        {
-          name: 'Two-Tier Retrieval Cache Layer',
-          line: 'Engineered Redis and memory caching layer reducing repeat model inference and vector lookups by 72%.',
-          url: 'https://github.com/error404en/LitLensAI',
-        },
-      ]
-    }
-    if (title.includes('backend')) {
-      return [
-        {
-          name: 'Enterprise Document RAG Pipeline',
-          line: 'FastAPI microservices over 300+ technical documents with PyMuPDF/OCR ingestion and <150ms vector search latency.',
-          url: 'https://github.com/error404en',
-        },
-        {
-          name: 'JobCopilot Requisition Engine',
-          line: 'Multi-tier ATS scraping fleet, 6-model LLM fallback chain, and asynchronous PostgreSQL job ingestion pipelines.',
-          url: 'https://github.com/error404en/Job-Copilot',
-        },
-        {
-          name: 'LitLens Cache Architecture',
-          line: 'Engineered two-layer RetrievalCache and PromptCache architecture cutting repeat query latency to under 50ms.',
-          url: 'https://github.com/error404en/LitLensAI',
-        },
-      ]
-    }
-    if (title.includes('applied ai') || title.includes('specialist')) {
-      return [
-        {
-          name: 'Story-SLM Evaluation & Benchmarking',
-          line: 'Compact language model evaluation harness measuring retrieval recall, token latency, and perplexity across datasets.',
-          url: 'https://github.com/error404en/SLM-Creative-Story-',
-        },
-        {
-          name: 'LitLens AI Citation Grounding',
-          line: 'Engineered 1000-char semantic chunking with Qdrant vector retrieval and two-pass hallucination safeguards.',
-          url: 'https://github.com/error404en/LitLensAI',
-        },
-        {
-          name: 'EchoSight 2.0 Multimodal Assistant',
-          line: 'Sub-2s vision assistant combining Llama 4 Scout Vision, Groq Whisper, and offline float16 YOLOv8n object detection.',
-          url: 'https://github.com/error404en/echosight2.0',
-        },
-      ]
-    }
-    return [
-      {
-        name: 'Story-SLM Transformer',
-        line: 'Trained a 29M-parameter GPT transformer from scratch in PyTorch with custom BPE tokenizer on TinyStories dataset.',
-        url: 'https://github.com/error404en/SLM-Creative-Story-',
-      },
-      {
-        name: 'EchoSight 2.0 Multimodal Assistant',
-        line: 'Sub-2s vision assistant combining Llama 4 Scout Vision, Groq Whisper, and offline float16 YOLOv8n object detection.',
-        url: 'https://github.com/error404en/echosight2.0',
-      },
-      {
-        name: 'LitLens AI Citation Grounding',
-        line: 'Engineered 1000-char semantic chunking with Qdrant vector retrieval and two-pass hallucination safeguards.',
-        url: 'https://github.com/error404en/LitLensAI',
-      },
-    ]
+    return []
   }, [activeDoc])
 
   return (
     <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans">
-      <main className="max-w-[1360px] mx-auto px-4 sm:px-8 py-10 flex flex-col gap-9">
+      <main className="max-w-[1360px] mx-auto px-4 sm:px-8 py-10 flex flex-col gap-7">
         {/* Header */}
         <header className="flex flex-wrap gap-5 items-end justify-between">
           <div className="flex flex-col gap-2.5">
@@ -345,19 +350,23 @@ export default function ResumesPage() {
               type="file"
               ref={fileInputRef}
               onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
+                const file = e.target.files?.[0]
+                if (file) {
+                  setUploadError(null)
                   setIsUploading(true)
-                  uploadMutation.mutate(e.target.files[0])
+                  uploadMutation.mutate(file)
                 }
+                e.target.value = ''
               }}
               accept=".pdf,.docx"
               className="hidden"
             />
 
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="pill pill-c flex items-center gap-2 h-11 cursor-pointer"
+              className="pill pill-c flex items-center gap-2 h-11 cursor-pointer disabled:opacity-60"
             >
               <Upload className="w-4 h-4" />
               <span>{isUploading ? 'Uploading...' : 'Upload a resume'}</span>
@@ -365,7 +374,25 @@ export default function ResumesPage() {
           </div>
         </header>
 
-        {/* Sync message */}
+        {/* Duplicate / Upload Error Banner */}
+        {uploadError && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs sm:text-sm flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <span>{uploadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              className="text-amber-300/80 hover:text-amber-100 cursor-pointer shrink-0"
+              aria-label="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Success / Pool Update Banner */}
         {syncSuccessMsg && (
           <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -373,25 +400,149 @@ export default function ResumesPage() {
           </div>
         )}
 
+        {/* Multi-Primary Explainer Banner */}
+        <div className="glass p-4 rounded-2xl border border-[#8C97FF]/25 bg-[#8C97FF]/[0.05] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-start sm:items-center gap-2.5 text-[#D8D4CA]">
+            <Star className="w-4 h-4 text-amber-300 fill-amber-300 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong className="text-[#F3EFE7]">
+                {primaryPool.length} Primary {primaryPool.length === 1 ? 'resume' : 'resumes'} active
+              </strong>
+              {primaryTracks.length > 0 && (
+                <span className="text-[#C9CCFF]"> ({primaryTracks.join(', ')})</span>
+              )}
+              {' '}— JobCopilot automatically matches each job to your best Primary track (you can keep multiple Primaries active across roles).
+            </span>
+          </div>
+        </div>
+
+        {/* Search + Track Filter Chips */}
+        <section aria-label="Filter resumes" className="glass p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="flex items-center gap-2 h-9 px-3.5 flex-1 min-w-[240px] rounded-full bg-white/[0.05] border border-white/[0.12] focus-within:border-[#8C97FF] transition">
+              <Search className="w-3.5 h-3.5 text-[#A8A59D] shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search resumes by title, track, or skill..."
+                className="w-full bg-transparent border-0 outline-none text-xs text-[#F3EFE7] placeholder:text-[#8E8C86]"
+              />
+              {searchQuery && (
+                <button type="button" onClick={() => setSearchQuery('')} className="text-[#A8A59D] hover:text-white cursor-pointer">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button
+              type="button"
+              onClick={() => setTrackFilter('all')}
+              className={`h-8 px-3.5 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+                trackFilter === 'all'
+                  ? 'bg-[#F3EFE7] text-[#0A0A0C] border-[#F3EFE7] font-semibold'
+                  : 'bg-white/[0.04] text-[#C9C6BE] border-white/10 hover:bg-white/[0.09]'
+              }`}
+            >
+              All ({docList.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTrackFilter('primary')}
+              className={`h-8 px-3.5 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                trackFilter === 'primary'
+                  ? 'bg-amber-400 text-[#0A0A0C] border-amber-400 font-semibold'
+                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+              }`}
+            >
+              <Star className="w-3 h-3" />
+              <span>Primary Pool ({primaryPool.length})</span>
+            </button>
+
+            {availableTrackCounts.map(([key, info]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTrackFilter(key)}
+                className={`h-8 px-3.5 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+                  trackFilter === key
+                    ? 'bg-[#2F3DFF] text-white border-[#2F3DFF] font-semibold'
+                    : 'bg-white/[0.04] text-[#C9C6BE] border-white/10 hover:bg-white/[0.09]'
+                }`}
+              >
+                {info.label} ({info.count})
+              </button>
+            ))}
+
+            {duplicateCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setTrackFilter('duplicates')}
+                className={`h-8 px-3.5 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                  trackFilter === 'duplicates'
+                    ? 'bg-rose-500 text-white border-rose-500 font-semibold'
+                    : 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20'
+                }`}
+              >
+                <Copy className="w-3 h-3" />
+                <span>Duplicates ({duplicateCount})</span>
+              </button>
+            )}
+          </div>
+        </section>
+
         {/* 2-Column Responsive Workspace */}
         <div className="flex flex-col lg:flex-row gap-6 items-start">
           {/* Left Column: Your Resumes */}
           <section aria-label="Your resumes" className="w-full lg:flex-[1.1] min-w-0 flex flex-col gap-3.5">
             <span className="font-mono text-xs uppercase tracking-wider text-[#A8A59D] px-1">
-              Your resume files ({docList.length})
+              Showing {filteredDocs.length} of {docList.length} resume files
             </span>
 
+            {isSignedIn && isLoading && (
+              <div className="glass p-8 rounded-2xl text-center text-xs text-[#A8A59D]">
+                Loading your resume vault...
+              </div>
+            )}
+
+            {!isLoading && filteredDocs.length === 0 && (
+              <div className="glass p-8 rounded-2xl text-center text-xs text-[#A8A59D] flex flex-col items-center gap-2">
+                <span>No resumes match your current filter.</span>
+                {(trackFilter !== 'all' || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrackFilter('all')
+                      setSearchQuery('')
+                    }}
+                    className="text-[#8C97FF] hover:underline cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-col gap-3">
-              {docList.map((d) => {
-                const isSelected = activeDoc.id === d.id
-                const isPrimary = d.tag === 'Primary'
+              {filteredDocs.map((d) => {
+                const isSelected = activeDoc?.id === d.id
+                const isDupHighlighted = highlightedDuplicateId === d.id
+                const badgeClass = TRACK_BADGE_STYLES[d.trackKey] || TRACK_BADGE_STYLES.other
 
                 return (
                   <div
                     key={d.id}
+                    ref={(el) => {
+                      cardRefs.current[d.id] = el
+                    }}
                     onClick={() => setSelectedResumeId(d.id)}
                     className={`glass doc p-5 rounded-2xl flex items-center gap-4 cursor-pointer transition border ${
-                      isSelected
+                      isDupHighlighted
+                        ? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/50 animate-pulse'
+                        : isSelected
                         ? 'border-[#8C97FF] bg-white/[0.05] shadow-[0_0_20px_rgba(140,151,255,0.1)]'
                         : 'border-white/10 hover:border-white/20'
                     }`}
@@ -408,32 +559,61 @@ export default function ResumesPage() {
                     </div>
 
                     {/* Metadata */}
-                    <div className="flex-1 min-w-0 flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-base font-semibold text-[#F3EFE7] truncate">{d.name}</span>
-                        <span
-                          className="font-mono text-[10px] px-2.5 py-0.5 rounded-full"
-                          style={{ background: d.tagBg, color: d.tagFg }}
-                        >
-                          {d.tag}
+                        <span className={`font-mono text-[10px] px-2.5 py-0.5 rounded-full border ${badgeClass}`}>
+                          {d.trackLabel}
                         </span>
+                        {d.isPrimary && (
+                          <span className="font-mono text-[10px] px-2.5 py-0.5 rounded-full bg-[#2F3DFF] text-white inline-flex items-center gap-1">
+                            <Star className="w-2.5 h-2.5 fill-white" />
+                            <span>Primary</span>
+                          </span>
+                        )}
+                        {isDupHighlighted && (
+                          <span className="font-mono text-[10px] px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/50">
+                            Already uploaded
+                          </span>
+                        )}
+                        {d.duplicateOfTitle && (
+                          <span
+                            className="font-mono text-[10px] px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35"
+                            title={`Similar to ${d.duplicateOfTitle}`}
+                          >
+                            ~{d.similarityPct || 85}% Duplicate
+                          </span>
+                        )}
                       </div>
                       <span className="text-xs text-[#A8A59D] truncate">{d.meta}</span>
                     </div>
 
                     {/* Actions */}
                     <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
-                      {!isPrimary && (
+                      {d.raw?.id && (
                         <button
-                          onClick={() => handleSetPrimary(d.raw || d)}
-                          className="h-8 px-3 rounded-full text-xs font-mono uppercase tracking-wider bg-white/5 border border-white/15 text-[#C9C6BE] hover:text-[#F3EFE7] hover:bg-white/10 transition cursor-pointer"
-                          title="Set as Primary Resume"
+                          type="button"
+                          disabled={togglePrimaryMutation.isPending}
+                          onClick={() =>
+                            togglePrimaryMutation.mutate({
+                              id: d.raw.id,
+                              isPrimary: !d.isPrimary,
+                            })
+                          }
+                          className={`h-8 px-3 rounded-full text-xs font-mono transition cursor-pointer border inline-flex items-center gap-1 disabled:opacity-50 ${
+                            d.isPrimary
+                              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                              : 'bg-white/5 border-white/15 text-[#C9C6BE] hover:text-[#F3EFE7] hover:bg-white/10'
+                          }`}
+                          title={d.isPrimary ? 'Remove from Primary scoring pool' : 'Add to Primary scoring pool'}
                         >
-                          Make primary
+                          <Star className={`w-3 h-3 ${d.isPrimary ? 'fill-amber-300' : ''}`} />
+                          <span>{d.isPrimary ? 'Primary' : '+ Set Primary'}</span>
                         </button>
                       )}
                       {d.raw?.id && (
                         <button
+                          type="button"
                           onClick={() => {
                             if (confirm(`Delete ${d.name}?`)) {
                               deleteMutation.mutate(d.raw.id)
@@ -456,101 +636,145 @@ export default function ResumesPage() {
               onClick={() => fileInputRef.current?.click()}
               className="border border-dashed border-white/25 hover:border-[#8C97FF] rounded-2xl p-6 text-center text-xs text-[#A8A59D] cursor-pointer transition"
             >
-              Drop a PDF here to add a role-specific version.
+              Drop a PDF or DOCX here to add a role-specific version (duplicates are caught automatically).
             </div>
           </section>
 
           {/* Right Column: Parsed Profile Inspector */}
-          <aside
-            aria-label="Parsed profile"
-            className="glass w-full lg:flex-[1.2] min-w-0 p-7 sm:p-8 flex flex-col gap-6 rounded-2xl sticky top-20 shadow-xl"
-          >
-            <div className="flex justify-between items-center gap-3 pb-3 border-b border-white/10">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-mono text-xs uppercase tracking-wider text-[#8C97FF]">What JobCopilot read</span>
-                <span className="text-sm font-semibold text-[#F3EFE7] truncate max-w-sm">{activeDoc.name}</span>
-              </div>
-              <span className="inline-flex items-center gap-2 text-xs text-[#A7F3D0]">
-                <span className="w-2 h-2 rounded-full bg-[#5EEAA8]" />
-                <span>Parsed and ready</span>
-              </span>
-            </div>
-
-            {/* Skills (Clickable chips to search feed) */}
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-[#A8A59D]">
-                  Extracted Skills (Click to filter feed)
-                </span>
-                <span className="text-[10px] font-mono text-[#8C97FF]">{skills.length} skills</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {skills.map((s: string, idx: number) => (
-                  <Link
-                    key={idx}
-                    href={`/?q=${encodeURIComponent(s)}`}
-                    className="text-xs px-3 py-1 rounded-full bg-[#8C97FF]/10 hover:bg-[#8C97FF]/25 border border-[#8C97FF]/35 text-[#C9CCFF] hover:text-white font-mono transition cursor-pointer flex items-center gap-1 group"
-                    title={`Search jobs matching ${s}`}
-                  >
-                    <span>{s}</span>
-                    <Search className="w-2.5 h-2.5 opacity-60 group-hover:opacity-100" />
-                  </Link>
-                ))}
-              </div>
-            </div>
-
-            {/* Projects (Clickable to view details / github) */}
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-[#A8A59D]">Projects detected</span>
-                <span className="text-[10px] font-mono text-zinc-500">Verified from resume</span>
-              </div>
-              <div className="flex flex-col divide-y divide-white/10">
-                {projects.map((p: any, idx: number) => (
-                  <div
-                    key={idx}
-                    onClick={() => p.url && window.open(p.url, '_blank')}
-                    className="pt-3 pb-3 flex flex-col gap-1 hover:bg-white/[0.04] cursor-pointer -mx-2 px-2 rounded-lg transition group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-serif text-xl sm:text-2xl text-[#F3EFE7] group-hover:text-[#8C97FF] transition leading-tight">{p.name}</span>
-                      {p.url && (
-                        <a
-                          href={p.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="text-xs text-[#8C97FF] hover:underline flex items-center gap-1 font-mono"
-                        >
-                          <span>Repository</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                    </div>
-                    <span className="text-xs sm:text-sm text-[#A8A59D] leading-relaxed">{p.line}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Tip Box */}
-            <div className="bg-[#FFC861]/[0.08] border border-[#FFC861]/35 rounded-2xl p-4 flex gap-3 items-start">
-              <span className="font-mono text-[11px] uppercase tracking-wider text-[#FFC861] shrink-0 pt-0.5">Tip</span>
-              <span className="text-xs text-[#FFE2A8] leading-relaxed">
-                Add measurable results to your project bullets (e.g. &apos;reduced latency by 40%&apos;). They raise your fit score on most requisitions.
-              </span>
-            </div>
-
-            {/* Sync Action */}
-            <button
-              onClick={() => syncProfileMutation.mutate()}
-              disabled={syncProfileMutation.isPending}
-              className="pill pill-c w-full text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+          {activeDoc && (
+            <aside
+              aria-label="Parsed profile"
+              className="glass w-full lg:flex-[1.2] min-w-0 p-7 sm:p-8 flex flex-col gap-6 rounded-2xl sticky top-20 shadow-xl"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncProfileMutation.isPending ? 'animate-spin' : ''}`} />
-              <span>Sync Auto-Fill Identity from this Resume</span>
-            </button>
-          </aside>
+              <div className="flex justify-between items-start gap-3 pb-3 border-b border-white/10">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <span className="font-mono text-xs uppercase tracking-wider text-[#8C97FF]">What JobCopilot read</span>
+                  <span className="text-sm font-semibold text-[#F3EFE7] truncate max-w-sm">{activeDoc.name}</span>
+                  {activeDoc.duplicateOfTitle && (
+                    <span className="text-[11px] text-amber-300">
+                      ~{activeDoc.similarityPct || 85}% overlap with &ldquo;{activeDoc.duplicateOfTitle}&rdquo;
+                    </span>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-2 text-xs text-[#A7F3D0] shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-[#5EEAA8]" />
+                  <span>Parsed</span>
+                </span>
+              </div>
+
+              {/* Track Classification Selector (re-categorize in 1 click) */}
+              {activeDoc.raw?.id && (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.03] border border-white/10">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#A8A59D]">Role Track</span>
+                  <select
+                    value={activeDoc.trackKey}
+                    disabled={updateTrackMutation.isPending}
+                    onChange={(e) =>
+                      updateTrackMutation.mutate({
+                        id: activeDoc.raw.id,
+                        target_type: e.target.value,
+                      })
+                    }
+                    className="bg-[#0A0B0F] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-[#F3EFE7] outline-none cursor-pointer"
+                  >
+                    {TRACK_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Skills (Clickable chips to search feed) */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#A8A59D]">
+                    Extracted Skills (Click to filter feed)
+                  </span>
+                  <span className="text-[10px] font-mono text-[#8C97FF]">{skills.length} skills</span>
+                </div>
+                {skills.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {skills.map((s: string, idx: number) => (
+                      <Link
+                        key={idx}
+                        href={`/?q=${encodeURIComponent(s)}`}
+                        className="text-xs px-3 py-1 rounded-full bg-[#8C97FF]/10 hover:bg-[#8C97FF]/25 border border-[#8C97FF]/35 text-[#C9CCFF] hover:text-white font-mono transition cursor-pointer flex items-center gap-1 group"
+                        title={`Search jobs matching ${s}`}
+                      >
+                        <span>{s}</span>
+                        <Search className="w-2.5 h-2.5 opacity-60 group-hover:opacity-100" />
+                      </Link>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs text-[#A8A59D]">No structured skills extracted yet.</span>
+                )}
+              </div>
+
+              {/* Projects (strictly extracted from this resume) */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#A8A59D]">Projects detected</span>
+                  <span className="text-[10px] font-mono text-zinc-500">Parsed from file</span>
+                </div>
+                {projects.length > 0 ? (
+                  <div className="flex flex-col divide-y divide-white/10">
+                    {projects.map((p: any, idx: number) => (
+                      <div
+                        key={idx}
+                        onClick={() => p.url && window.open(p.url, '_blank', 'noopener,noreferrer')}
+                        className="pt-3 pb-3 flex flex-col gap-1 hover:bg-white/[0.04] cursor-pointer -mx-2 px-2 rounded-lg transition group"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-serif text-xl sm:text-2xl text-[#F3EFE7] group-hover:text-[#8C97FF] transition leading-tight">
+                            {p.name}
+                          </span>
+                          {p.url && (
+                            <a
+                              href={p.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="text-xs text-[#8C97FF] hover:underline flex items-center gap-1 font-mono"
+                            >
+                              <span>Repository</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                        </div>
+                        <span className="text-xs sm:text-sm text-[#A8A59D] leading-relaxed">{p.line}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-[#A8A59D]">
+                    No GitHub project URLs parsed from this file.
+                  </div>
+                )}
+              </div>
+
+              {/* Tip Box */}
+              <div className="bg-[#FFC861]/[0.08] border border-[#FFC861]/35 rounded-2xl p-4 flex gap-3 items-start">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-[#FFC861] shrink-0 pt-0.5">Tip</span>
+                <span className="text-xs text-[#FFE2A8] leading-relaxed">
+                  Keep 1 Primary resume per track (e.g. Software Engineer, AI / GenAI, FinTech). JobCopilot scores each role against the closest Primary track.
+                </span>
+              </div>
+
+              {/* Sync Action */}
+              <button
+                type="button"
+                onClick={() => syncProfileMutation.mutate()}
+                disabled={syncProfileMutation.isPending}
+                className="pill pill-c w-full text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncProfileMutation.isPending ? 'animate-spin' : ''}`} />
+                <span>Sync Auto-Fill Identity from Resume</span>
+              </button>
+            </aside>
+          )}
         </div>
       </main>
     </div>

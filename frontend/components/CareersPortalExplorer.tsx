@@ -32,14 +32,51 @@ export default function CareersPortalExplorer({
   const [isOpen, setIsOpen] = useState(false)
   const [isResolving, setIsResolving] = useState(false)
   const [resolvedNotice, setResolvedNotice] = useState<string | null>(null)
+  const [liveDirectUrl, setLiveDirectUrl] = useState<string | null>(null)
   const { fetch: apiFetch } = useApiClient()
   const queryClient = useQueryClient()
 
-  const isDirect = job.is_direct_apply ?? false
-  const effectiveUrl = job.effective_apply_url || job.official_apply_url || job.url || ''
+  const sanitizeHttp = (raw?: string | null): string => {
+    if (!raw || typeof raw !== 'string') return ''
+    const trimmed = raw.trim()
+    return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : ''
+  }
+
+  const isDirect = Boolean(liveDirectUrl) || (job.is_direct_apply ?? false)
+  const effectiveUrl = sanitizeHttp(liveDirectUrl || job.effective_apply_url || job.official_apply_url || job.url)
   const portalFilters = job.portal_filters || {}
-  const portalSearchUrl = job.portal_search_url || portalFilters.exact_role || effectiveUrl
-  const primaryHref = isDirect ? (effectiveUrl || job.official_apply_url || job.url) : (portalSearchUrl || effectiveUrl)
+  const portalSearchUrl = sanitizeHttp(job.portal_search_url || portalFilters.exact_role || effectiveUrl)
+  const primaryHref = isDirect ? effectiveUrl : portalSearchUrl
+
+  const handleSmartFindRequisition = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    setIsResolving(true)
+    setResolvedNotice(null)
+    try {
+      const res = await apiFetch(`/api/jobs/${job.id}/resolve-direct-url`, {
+        method: 'POST',
+      })
+      if (res.ok) {
+        const data = await res.json()
+        queryClient.invalidateQueries({ queryKey: ['jobs'] })
+        queryClient.invalidateQueries({ queryKey: ['job', job.id] })
+        const safeResolved = sanitizeHttp(data?.resolved_url)
+        if (data?.is_direct && safeResolved) {
+          setLiveDirectUrl(safeResolved)
+          setResolvedNotice('Direct requisition verified!')
+          window.open(safeResolved, '_blank', 'noopener,noreferrer')
+          return
+        }
+      }
+      setResolvedNotice("Direct listing wasn't found live on the portal — it may have closed or moved. Try live search below:")
+      setIsOpen(true)
+    } catch {
+      setResolvedNotice("Direct listing wasn't found live on the portal — it may have closed or moved. Try live search below:")
+      setIsOpen(true)
+    } finally {
+      setIsResolving(false)
+    }
+  }
 
   const handleResolveDirectUrl = async () => {
     setIsResolving(true)
@@ -67,30 +104,35 @@ export default function CareersPortalExplorer({
 
   return (
     <div className={`relative inline-flex items-center ${className}`}>
-      {/* Primary Apply Button */}
-      {primaryHref && (
+      {/* Primary Apply / Smart Find Requisition Button */}
+      {isDirect && primaryHref ? (
         <a
           href={primaryHref}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className={`inline-flex items-center gap-1.5 font-semibold transition-all rounded-l-lg ${
+          className={`inline-flex items-center gap-1.5 font-semibold transition-all rounded-l-lg bg-[#5b5bd6] hover:bg-[#4f4fc7] text-white shadow-sm ${
             compact ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-xs'
-          } ${
-            isDirect
-              ? 'bg-[#5b5bd6] hover:bg-[#4f4fc7] text-white shadow-sm'
-              : 'bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-500/40'
           }`}
-          title={
-            isDirect
-              ? 'Open verified direct job requisition listing'
-              : 'Search company portal or Google Jobs for exact requisition'
-          }
+          title="Open verified direct job requisition listing"
         >
-          {isDirect ? (
+          <span>Apply</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </a>
+      ) : (
+        <button
+          type="button"
+          onClick={handleSmartFindRequisition}
+          disabled={isResolving}
+          className={`inline-flex items-center gap-1.5 font-semibold transition-all rounded-l-lg bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-500/40 cursor-pointer disabled:opacity-60 ${
+            compact ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-xs'
+          }`}
+          title="Scan company portal for live direct requisition, or show live search options"
+        >
+          {isResolving ? (
             <>
-              <span>Apply</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <RotateCcw className="w-3.5 h-3.5 text-indigo-300 animate-spin" />
+              <span>Locating...</span>
             </>
           ) : (
             <>
@@ -98,7 +140,7 @@ export default function CareersPortalExplorer({
               <span>Find Requisition</span>
             </>
           )}
-        </a>
+        </button>
       )}
 
       {/* Explorer Dropdown Trigger */}
@@ -203,6 +245,23 @@ export default function CareersPortalExplorer({
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
                   <span className="font-semibold">Google Jobs 1-Click Requisition</span>
+                </div>
+                <ExternalLink className="w-3 h-3 text-[#918f9f] group-hover:text-white" />
+              </a>
+            )}
+
+            {/* LinkedIn Recent (30d) Search */}
+            {portalFilters.linkedin_search && (
+              <a
+                href={portalFilters.linkedin_search}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setIsOpen(false)}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#282a2e] text-[#e2e2e8] flex items-center justify-between transition-colors group cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Globe2 className="w-3.5 h-3.5 text-sky-400" />
+                  <span className="font-semibold">LinkedIn Recent (30d) Search</span>
                 </div>
                 <ExternalLink className="w-3 h-3 text-[#918f9f] group-hover:text-white" />
               </a>

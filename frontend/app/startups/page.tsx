@@ -38,7 +38,7 @@ export default function StartupsPage() {
   const queryClient = useQueryClient()
   const { fetch: apiFetch, isLoaded, isSignedIn } = useApiClient()
 
-  const [viewMode, setViewMode] = useState<'roles' | 'directory'>('roles')
+  const [viewMode, setViewMode] = useState<'roles' | 'boards' | 'directory'>('roles')
   const [eligibleOnly, setEligibleOnly] = useState(true)
   const [filterChip, setFilterChip] = useState<'all' | 'yc' | 'seed_series_a' | 'india' | 'remote'>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -48,6 +48,15 @@ export default function StartupsPage() {
   const [autoFillData, setAutoFillData] = useState<any | null>(null)
   const [trackedIds, setTrackedIds] = useState<Record<string, boolean>>({})
   const PER_PAGE = 12
+
+  // Support deep linking via /startups?view=boards
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const v = new URLSearchParams(window.location.search).get('view')
+    if (v === 'boards' || v === 'directory' || v === 'roles') {
+      setViewMode(v)
+    }
+  }, [])
 
   const { data: dirData, isLoading: isLoadingDir } = useQuery({
     queryKey: ['startups_directory', eligibleOnly],
@@ -314,7 +323,7 @@ export default function StartupsPage() {
         {/* View Switcher + Filter Chips + Search */}
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center p-1 rounded-full bg-white/5 border border-white/10">
+            <div className="flex flex-wrap items-center p-1 rounded-full bg-white/5 border border-white/10 gap-1">
               <button
                 type="button"
                 onClick={() => setViewMode('roles')}
@@ -323,6 +332,15 @@ export default function StartupsPage() {
                 }`}
               >
                 Live Startup Roles ({filteredJobs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('boards')}
+                className={`px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer transition ${
+                  viewMode === 'boards' ? 'bg-[#F3EFE7] text-[#0A0A0C] font-semibold' : 'text-[#C9C6BE] hover:text-white'
+                }`}
+              >
+                Remote Boards ({boardLinks.length || 4})
               </button>
               <button
                 type="button"
@@ -395,6 +413,97 @@ export default function StartupsPage() {
             <p className="text-xs text-[#A8A59D] max-w-md">
               Once signed in, JobCopilot fetches live Ashby & Greenhouse openings from 22 YC and high-growth startups and scores them against your resume.
             </p>
+          </div>
+        ) : viewMode === 'boards' ? (
+          <div className="flex flex-col gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {boardLinks.map((bl) => {
+                const isLive = bl.sync_mode === 'live_api'
+                const descriptions: Record<string, string> = {
+                  Himalayas: 'Official public JSON API — fetches entry-level India & Worldwide software/AI roles directly into your feed with AI-labeling/gig noise stripped out.',
+                  'Hiring.cafe': 'Cloudflare-protected aggregator — opens pre-filtered to No Prior Experience / Entry Level so you can save roles in 1 click with the Chrome extension.',
+                  Wellfound: 'High-response startup board — opens pre-filtered to your target role & India/Remote startups. Works with Extension v3.0 capture & auto-fill.',
+                  'Remote.co': 'Curated remote engineering board — opens pre-filtered to your role keywords. Capture any posting into your feed via Extension v3.0.',
+                }
+                return (
+                  <div key={bl.platform} className="glass p-6 rounded-2xl border border-white/10 hover:border-[#8C97FF]/50 transition flex flex-col justify-between gap-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-serif text-3xl text-[#F3EFE7]">{bl.platform}</h2>
+                        <span className={`font-mono text-[10px] px-2.5 py-0.5 rounded-full border ${
+                          isLive
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-[#5EEAA8]'
+                            : 'bg-[#2F3DFF]/15 border-[#2F3DFF]/35 text-[#C9CCFF]'
+                        }`}>
+                          {isLive ? '● Live API Sync' : '↗ Pre-filtered + Extension'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#A8A59D] leading-relaxed">
+                        {descriptions[bl.platform] || bl.label}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/[0.08]">
+                      {isLive && (
+                        <button
+                          type="button"
+                          disabled={!isSignedIn || syncBoardsMutation.isPending}
+                          onClick={() => syncBoardsMutation.mutate()}
+                          className="pill pill-c h-9 px-4 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCcw className={`w-3.5 h-3.5 ${syncBoardsMutation.isPending ? 'animate-spin' : ''}`} />
+                          <span>{syncBoardsMutation.isPending ? 'Syncing...' : `Sync ${bl.platform} Now`}</span>
+                        </button>
+                      )}
+                      <a
+                        href={bl.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-9 px-4 rounded-full bg-white/[0.06] border border-white/15 hover:bg-white/[0.12] text-[#F3EFE7] text-xs font-medium inline-flex items-center gap-1.5"
+                      >
+                        <span>Open Pre-Filtered Board</span>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#8C97FF]" />
+                      </a>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* Already-synced roles from these 4 boards */}
+            {startupJobs.some((j) => ['Himalayas', 'Wellfound', 'Hiring.cafe', 'Remote.co'].includes(j.source_platform)) && (
+              <div className="flex flex-col gap-3">
+                <span className="font-mono text-xs uppercase tracking-wider text-[#5EEAA8]">
+                  Synced Roles From Remote Boards
+                </span>
+                {startupJobs
+                  .filter((j) => ['Himalayas', 'Wellfound', 'Hiring.cafe', 'Remote.co'].includes(j.source_platform))
+                  .map((j) => (
+                    <div key={j.id} className="glass p-4 rounded-2xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <Link href={`/jobs/${j.id}`} className="text-sm font-semibold text-[#F3EFE7] hover:text-[#8C97FF] transition">
+                          {j.role_title}
+                        </Link>
+                        <div className="text-xs text-[#A8A59D]">
+                          {j.company} · {j.location || 'Remote'} · {j.source_platform}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAutoFillData(j)}
+                          className="h-8 px-3 rounded-full bg-white text-[#0A0A0C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Zap className="w-3 h-3 text-[#2F3DFF]" />
+                          <span>Auto-Fill</span>
+                        </button>
+                        <Link href={`/jobs/${j.id}`} className="h-8 px-3 rounded-full bg-[#8C97FF]/15 border border-[#8C97FF]/35 text-xs font-mono text-[#8C97FF] inline-flex items-center">
+                          Studio ↗
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         ) : viewMode === 'roles' ? (
           isLoadingJobs ? (
@@ -642,7 +751,12 @@ export default function StartupsPage() {
           isOpen={!!autoFillData}
           data={autoFillData}
           onClose={() => setAutoFillData(null)}
-          onMarkApplied={() => setTrackedIds((prev) => ({ ...prev, [autoFillData.id]: true }))}
+          onMarkApplied={() => {
+            if (autoFillData?.id) {
+              trackMutation.mutate(autoFillData)
+            }
+            setAutoFillData(null)
+          }}
         />
       )}
     </div>

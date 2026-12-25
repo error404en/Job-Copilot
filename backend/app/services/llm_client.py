@@ -559,7 +559,7 @@ def parse_resume_with_llm(raw_text: str) -> ResumeExtraction:
     Please read the following raw text extracted from a PDF resume.
 
     1. 'title': Create a short, professional title based on the candidate's name and primary role (e.g., "John Doe - Backend Engineer").
-    2. 'target_type': Classify the primary job family this resume is targeting. Pick one of: "genai", "backend", "frontend", "fullstack", "data", "product", "design", "other".
+    2. 'target_type': Classify the primary job family this resume is targeting. Pick one of: "software_engineer", "backend", "frontend", "fullstack", "genai", "fintech", "data", "sales", "other".
     3. 'skills_summary': Create a dense, highly compressed paragraph listing their key skills, technologies, and core competencies. This summary will be used by an AI match scorer to evaluate them against job descriptions, so include all tools (e.g. Python, React, AWS, Postgres) and domain skills (e.g. System Design, Agile).
 
     Raw Resume Text:

@@ -185,12 +185,37 @@ def is_generic_careers_url(url: Optional[str]) -> bool:
 
 
 def _clean_role_tokens(role_title: str) -> List[str]:
-    """Clean and tokenize role title into search terms, removing generic stop words."""
-    cleaned = re.sub(r"\b(job|posting|requisition|at|in|full-time|part-time|remote|hybrid)\b", "", role_title, flags=re.I)
-    cleaned = re.sub(r"https?://\S+", "", cleaned)
+    """Clean and tokenize role title into search terms, removing generic stop words, embedded URLs, and internal level codes."""
+    raw = (role_title or "").strip()
+    # If the title is a placeholder containing a URL with a keyword/q/search param, extract that first
+    url_m = re.search(r"https?://\S+", raw)
+    extracted_kw = ""
+    if url_m:
+        try:
+            q_params = urllib.parse.parse_qs(urllib.parse.urlparse(url_m.group(0)).query)
+            for key in ("keyword", "keywords", "q", "query", "search", "base_query"):
+                if q_params.get(key):
+                    extracted_kw = urllib.parse.unquote_plus(q_params[key][0])
+                    break
+        except Exception:
+            pass
+    cleaned = re.sub(r"^\s*job\s+posting\s+at\s+", "", raw, flags=re.I)
+    cleaned = re.sub(r"https?://\S+", " ", cleaned)
+    # Strip parenthetical tags like (502 / BA3), (Prime & Digital cadre), (BTSA), (CPD)
+    cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
+    # Strip internal level codes like L59/60, BA3, IC4, E5, SDE-II, SDE 2
+    cleaned = re.sub(r"\bL\d{1,2}(?:/\d{1,2})?\b", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(?:BA\d+|IC\d+|E\d+|SDE\s*[-–—]?\s*(?:IV|III|II|I|[1-4]))\b", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(job|posting|requisition|at|in|full-time|part-time|remote|hybrid)\b", " ", cleaned, flags=re.I)
     tokens = re.findall(r"[A-Za-z0-9]+", cleaned)
     stop = {"the", "a", "an", "for", "and", "or", "of", "to", "with", "is"}
-    return [t for t in tokens if t.lower() not in stop and len(t) > 1]
+    result = [t for t in tokens if t.lower() not in stop and len(t) > 1 and not t.isdigit()]
+    if not result and extracted_kw:
+        kw_toks = re.findall(r"[A-Za-z0-9]+", extracted_kw)
+        result = [t for t in kw_toks if t.lower() not in stop and len(t) > 1 and not t.isdigit()]
+    if not result:
+        return ["Software", "Engineer"]
+    return result
 
 
 def _match_score(title_a: str, title_b: str) -> float:
@@ -243,8 +268,8 @@ def build_targeted_portal_search_url(
         return f"https://jobs.apple.com/en-us/search?search={enc_q}"
 
     if "higher.gs.com" in host or "goldman" in comp_lower:
-        loc_str = "Bengaluru|Hyderabad|Mumbai" if not location else urllib.parse.quote_plus(location)
-        return f"https://higher.gs.com/results?search={enc_q}&LOCATION={loc_str}&page=1&sort=RELEVANCE"
+        loc_str = "India" if not location else urllib.parse.quote_plus(location)
+        return f"https://higher.gs.com/results?LOCATION={loc_str}&page=1&sort=RELEVANCE&search={enc_q}"
 
     if "openai" in comp_lower or "openai.com" in host:
         return f"https://openai.com/careers/search?q={enc_q}"
@@ -262,10 +287,10 @@ def build_targeted_portal_search_url(
         return f"https://careers.qualcomm.com/careers?query={enc_q}&location=India"
 
     if "barclays" in comp_lower or "barclays" in host:
-        return f"https://search.jobs.barclays/search-jobs/{enc_q}/India/13014/1/2/1269750/20/77/50/2"
+        return f"https://search.jobs.barclays/search-jobs?k={enc_q}&l=India"
 
     if "hsbc" in comp_lower or "hsbc.com" in host:
-        return f"https://mycareer.hsbc.com/en_GB/external/SearchJobs/{enc_q}"
+        return f"https://mycareer.hsbc.com/en_GB/external/SearchJobs/?keyword={enc_q}"
 
     if "netflix" in comp_lower or "netflix.com" in host:
         return f"https://jobs.netflix.com/search?q={enc_q}"
@@ -317,17 +342,20 @@ def generate_careers_portal_filters(
     by role keywords, experience tiers, and location.
     """
     clean_company = re.sub(r"\(.*?\)", "", company).strip()
+    clean_role_str = " ".join(_clean_role_tokens(role_title)[:4]) or role_title
     host = _host(current_url or "")
-    google_apply_q = f"{clean_company} {role_title} apply"
-    site_search_q = f"site:{host} {role_title}" if host else ""
+    google_apply_q = f"{clean_company} {clean_role_str} apply"
+    site_search_q = f"site:{host} {clean_role_str}" if host else ""
+    linkedin_q = f"{clean_company} {clean_role_str}"
     return {
         "exact_role": build_targeted_portal_search_url(company, role_title, current_url, location=location),
-        "fresher_intern": build_targeted_portal_search_url(company, f"Intern Fresher {role_title}", current_url, location=location),
-        "entry_level": build_targeted_portal_search_url(company, f"Associate Junior {role_title}", current_url, location=location),
-        "mid_level": build_targeted_portal_search_url(company, f"{role_title} 2-5 years", current_url, location=location),
-        "senior_lead": build_targeted_portal_search_url(company, f"Senior Lead {role_title}", current_url, location=location),
-        "remote": build_targeted_portal_search_url(company, f"Remote {role_title}", current_url, location="Remote"),
+        "fresher_intern": build_targeted_portal_search_url(company, f"Intern Fresher {clean_role_str}", current_url, location=location),
+        "entry_level": build_targeted_portal_search_url(company, f"Associate Junior {clean_role_str}", current_url, location=location),
+        "mid_level": build_targeted_portal_search_url(company, f"{clean_role_str} 2-5 years", current_url, location=location),
+        "senior_lead": build_targeted_portal_search_url(company, f"Senior Lead {clean_role_str}", current_url, location=location),
+        "remote": build_targeted_portal_search_url(company, f"Remote {clean_role_str}", current_url, location="Remote"),
         "google_direct": f"https://www.google.com/search?q={urllib.parse.quote_plus(google_apply_q)}",
+        "linkedin_search": f"https://www.linkedin.com/jobs/search/?keywords={urllib.parse.quote_plus(linkedin_q)}&f_TPR=r2592000",
         "site_search": f"https://www.google.com/search?q={urllib.parse.quote_plus(site_search_q)}" if site_search_q else "",
     }
 
@@ -685,6 +713,31 @@ def enrich_job_vital_factors(j: dict) -> dict:
         posting_date=j.get("posting_date"),
         first_seen_at=j.get("first_seen_at"),
         fetched_at=j.get("fetched_at")
+    )
+    hours_ago = (j["release_info"] or {}).get("hours_ago", 72)
+    age_days = max(0, int(hours_ago // 24))
+    j["age_days"] = age_days
+    j["is_stale"] = age_days > 30
+
+    if age_days <= 3:
+        freshness_adjustment = 5
+    elif age_days <= 14:
+        freshness_adjustment = 0
+    elif age_days <= 30:
+        freshness_adjustment = -8
+    elif age_days <= 60:
+        freshness_adjustment = -20
+    else:
+        freshness_adjustment = -35
+
+    base_score = j.get("match_score")
+    if not isinstance(base_score, (int, float)):
+        analyses = j.get("job_analyses") or []
+        base_score = analyses[0].get("match_score") if analyses else None
+    j["freshness_rank_score"] = (
+        max(0, min(100, int(base_score) + freshness_adjustment))
+        if isinstance(base_score, (int, float))
+        else None
     )
     return j
 

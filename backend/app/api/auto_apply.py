@@ -68,9 +68,15 @@ def extract_candidate_extended_meta(raw_content: str, profile: dict) -> dict:
     # 1. School / University
     for line in raw_content.splitlines():
         line_str = line.strip()
-        if any(k in line_str.lower() for k in ["university", "institute", "college"]):
+        low = line_str.lower()
+        if any(k in low for k in ["university", "institute", "college"]):
             cleaned = re.sub(r'[\d–\-\s]+20\d\d.*$', '', line_str).strip(' ,-\t|•')
-            if len(cleaned) > 5 and not any(skip in cleaned.lower() for skip in ["b.tech", "degree", "education", "courses", "skills", "event"]):
+            skip_school_words = [
+                "b.tech", "degree", "education", "courses", "skills", "event",
+                "hackathon", "coursera", "udemy", "certification", "certificate",
+                "workshop", "bootcamp", "contest", "award",
+            ]
+            if len(cleaned) > 5 and not any(skip in cleaned.lower() for skip in skip_school_words):
                 meta["school"] = cleaned
                 break
 
@@ -84,35 +90,79 @@ def extract_candidate_extended_meta(raw_content: str, profile: dict) -> dict:
     if maj_match:
         meta["major"] = maj_match.group(0).strip()
 
-    # 4. Grad year
+    # 4. Grad year (strict: only from education/degree lines or explicit year ranges, never hackathons/awards)
     if not profile.get("graduation_date"):
-        year_match = re.search(r'\b(202[4-9])\b', raw_content)
-        if year_match:
-            meta["grad_year"] = year_match.group(0).strip()
+        _edu_cues = (
+            "b.tech", "b.e", "b.s", "bachelor", "m.tech", "master",
+            "university", "institute", "college", "grad", "education",
+            "class of", "expected",
+        )
+        _skip_year_re = re.compile(r"hackathon|contest|award|challenge|certif|workshop", re.IGNORECASE)
+        _range_end_re = re.compile(r"20\d\d\s*(?:[-–—]|to)\s*(202[4-9]|203[0-2])\b", re.IGNORECASE)
+        _single_year_re = re.compile(r"\b(202[4-9]|203[0-2])\b")
+        for ln in raw_content.splitlines():
+            ln_low = ln.lower()
+            if _skip_year_re.search(ln_low):
+                continue
+            if any(cue in ln_low for cue in _edu_cues):
+                rm = _range_end_re.search(ln)
+                if rm:
+                    meta["grad_year"] = rm.group(1)
+                    break
+                sm = _single_year_re.search(ln)
+                if sm:
+                    meta["grad_year"] = sm.group(1)
+                    break
+        if not meta["grad_year"]:
+            rm = _range_end_re.search(raw_content)
+            if rm:
+                meta["grad_year"] = rm.group(1)
 
     # 4b. GPA / CGPA (extracted strictly from resume text when present)
     gpa_match = re.search(r'\b(?:c?gpa|grade\s*point(?:\s*average)?)\s*[:=\-]?\s*(\d{1,2}(?:\.\d{1,2})?)\b', raw_content, re.IGNORECASE)
     if gpa_match:
         meta["gpa"] = gpa_match.group(1).strip()
 
-    # 5. Headline / Current Title
+    # 5. Headline / Current Title (strict: concise job title only, never prose/summary sentences)
+    _prose_title_markers = (
+        "candidate", "student", "pursuing", "hands-on", "passionate",
+        "seeking", "looking for", "experienced in", "specializ", "with ",
+    )
     for line in raw_content.splitlines()[:5]:
         line_str = line.strip()
         if any(t in line_str.lower() for t in ["engineer", "developer", "scientist", "analyst"]):
             parts = [p.strip() for p in line_str.split('|') if any(t in p.lower() for t in ["engineer", "developer", "scientist", "analyst"])]
             if parts:
-                meta["current_title"] = parts[0]
-                break
+                cand_title = parts[0].strip(" .,-—–•")
+                cand_low = cand_title.lower()
+                if (
+                    2 <= len(cand_title) <= 55
+                    and len(cand_title.split()) <= 6
+                    and "(" not in cand_title
+                    and ")" not in cand_title
+                    and not any(m in cand_low for m in _prose_title_markers)
+                ):
+                    meta["current_title"] = cand_title
+                    break
 
-    # 6. Current / Most recent company (grounded in resume text)
+    # 6. Current / Most recent company (case-sensitive proper-noun capture grounded in resume text)
     comp_at = re.search(
-        r'\b(?:intern|engineer|developer|analyst|scientist|associate|lead|architect|manager|consultant)\s+(?:at|@)\s+([A-Z][A-Za-z0-9&.,\-\s]{1,40})',
+        r'(?i:\b(?:intern|engineer|developer|analyst|scientist|associate|lead|architect|manager|consultant)\s+(?:at|@)\s+)'
+        r'([A-Z][A-Za-z0-9&.\-]{1,25}(?:\s+[A-Z][A-Za-z0-9&.\-]{1,25}){0,3})',
         raw_content,
-        re.IGNORECASE,
     )
     if comp_at:
         candidate_comp = re.split(r'[\n|,•(]', comp_at.group(1))[0].strip(" .,-—–")
-        if 2 <= len(candidate_comp) <= 45 and not any(k in candidate_comp.lower() for k in ["remote", "hybrid", "present", "current"]):
+        skip_comp_words = {
+            "remote", "hybrid", "present", "current", "building", "developing",
+            "working", "using", "the", "a", "an",
+        }
+        first_word = candidate_comp.split()[0].lower() if candidate_comp.split() else ""
+        if (
+            2 <= len(candidate_comp) <= 45
+            and first_word not in skip_comp_words
+            and not any(k in candidate_comp.lower() for k in ("remote", "hybrid", "present", "current", "building", "developing", "working", "using"))
+        ):
             meta["current_company"] = candidate_comp
 
     # 7. Years of experience (explicit mention in resume, or "0" for current/future students without full-time span)
@@ -139,9 +189,20 @@ def extract_candidate_extended_meta(raw_content: str, profile: dict) -> dict:
             else:
                 meta["state"] = loc_parts[1]
 
-    pin_match = re.search(r'\b([1-9]\d{5})\b', "\n".join(raw_content.splitlines()[:8]))
-    if pin_match and not meta.get("postal_code"):
-        meta["postal_code"] = pin_match.group(1)
+    _loc_cues = (
+        "pin", "india", "delhi", "noida", "gurgaon", "gurugram", "bengaluru",
+        "bangalore", "mumbai", "hyderabad", "pune", "chennai", "kolkata",
+        "address", "sector", "road", "nagar", "vihar", "uttar pradesh",
+        "maharashtra", "karnataka", "haryana",
+    )
+    if not meta.get("postal_code"):
+        for ln in raw_content.splitlines()[:8]:
+            ln_low = ln.lower()
+            if any(cue in ln_low for cue in _loc_cues):
+                pin_match = re.search(r'\b([1-9]\d{5})\b', ln)
+                if pin_match:
+                    meta["postal_code"] = pin_match.group(1)
+                    break
 
     return meta
 
@@ -206,8 +267,11 @@ def _generate_universal_autofill_js(payload: dict) -> str:
 
   const getHint = (el) => {{
     const labelEl = el.id ? document.querySelector(`label[for="${{CSS.escape(el.id)}}"]`) : el.closest('label');
-    const container = el.closest('.field, .form-group, fieldset, [data-automation-id], .application-question');
-    const containerText = container ? container.innerText.slice(0, 200) : '';
+    const container = el.closest('.field, .form-group, .application-question');
+    let containerText = '';
+    if (container && container.querySelectorAll('input:not([type="hidden"]), select, textarea').length <= 1) {{
+      containerText = container.innerText.slice(0, 200);
+    }}
     return [
       el.name,
       el.id,
@@ -221,51 +285,54 @@ def _generate_universal_autofill_js(payload: dict) -> str:
     ].filter(Boolean).join(' ').toLowerCase();
   }};
 
+  const notOtherPerson = /company|employer|school|university|college|refer|recruiter|manager|supervisor|emergency|friend|spouse|parent|guardian|project|file|user|account/i;
+  const notSkillYoe = /\\b(with|in|using|of)\\s+(python|java|javascript|typescript|react|node|sql|aws|gcp|azure|docker|kubernetes|k8s|go|rust|c\\+\\+|ml|ai|llm|sales|marketing|excel)\\b/i;
+
   let count = 0;
 
   /* 1. Inputs & Textareas */
-  const textInputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]), textarea'));
+  const textInputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea'));
   for (const el of textInputs) {{
     if (el.value && el.value.trim().length > 0) continue;
     const hint = getHint(el);
+    const elType = (el.type || '').toLowerCase();
 
     if (el.tagName === 'TEXTAREA') {{
-      if (/cover|letter|additional|comment|note|summary/i.test(hint) && d.cover_letter) {{ if (setVal(el, d.cover_letter)) count++; }}
-      else if (/why|interest|motivat|fit|value/i.test(hint) && (d.why_company_pitch || d.cover_letter)) {{ if (setVal(el, d.why_company_pitch || d.cover_letter)) count++; }}
+      if (/\\bcover\\s*letter\\b/i.test(hint) && d.cover_letter) {{ if (setVal(el, d.cover_letter)) count++; }}
+      else if (/\\bwhy\\s+(do\\s+you|are\\s+you|this\\s+company|join|work\\s+(at|for|with))\\b/i.test(hint) && d.why_company_pitch) {{ if (setVal(el, d.why_company_pitch)) count++; }}
       continue;
     }}
 
-    /* Identity */
-    if (/first.*name|given.*name|fname|legalnametablesection.*first/i.test(hint)) {{ if (setVal(el, d.first_name)) count++; }}
-    else if (/last.*name|family.*name|surname|lname|legalnametablesection.*last/i.test(hint)) {{ if (setVal(el, d.last_name)) count++; }}
-    else if (/\\bname\\b|full.*name|candidate.*name/i.test(hint) && !/company|school|university|refer|employer|friend/i.test(hint)) {{ if (setVal(el, d.full_name)) count++; }}
-    else if (el.type === 'email' || /email|e-mail/i.test(hint)) {{ if (setVal(el, d.email)) count++; }}
-    else if (el.type === 'tel' || /phone|mobile|contact.*number|cell/i.test(hint)) {{ if (setVal(el, d.phone)) count++; }}
+    /* Identity (guarded against company/referrer/emergency fields) */
+    if (/first.*name|given.*name|\\bfname\\b|legalnametablesection.*first/i.test(hint) && !notOtherPerson.test(hint)) {{ if (setVal(el, d.first_name)) count++; }}
+    else if (/last.*name|family.*name|surname|\\blname\\b|legalnametablesection.*last/i.test(hint) && !notOtherPerson.test(hint)) {{ if (setVal(el, d.last_name)) count++; }}
+    else if (/\\bfull\\s*name\\b|\\bcandidate\\s*name\\b|\\blegal\\s*name\\b|\\byour\\s*name\\b|\\bname\\b/i.test(hint) && !notOtherPerson.test(hint)) {{ if (setVal(el, d.full_name)) count++; }}
+    else if ((elType === 'email' || /\\be[\\s-]?mail\\b/i.test(hint)) && !notOtherPerson.test(hint)) {{ if (setVal(el, d.email)) count++; }}
+    else if ((elType === 'tel' || /phone|mobile|contact.*number|\\bcell\\b|telephone/i.test(hint)) && !notOtherPerson.test(hint)) {{ if (setVal(el, d.phone)) count++; }}
 
-    /* Links */
+    /* Links (never fall back portfolio -> github) */
     else if (/linkedin/i.test(hint)) {{ if (setVal(el, d.linkedin_url)) count++; }}
-    else if (/github|git/i.test(hint)) {{ if (setVal(el, d.github_url)) count++; }}
-    else if (/portfolio|personal.*url|website|blog/i.test(hint)) {{ if (setVal(el, d.portfolio_url || d.github_url)) count++; }}
+    else if (/github|\\bgit\\b.*url/i.test(hint)) {{ if (setVal(el, d.github_url)) count++; }}
+    else if (/portfolio|personal\\s*(website|url|site)|your\\s*website/i.test(hint)) {{ if (setVal(el, d.portfolio_url)) count++; }}
 
     /* Location */
-    else if (/city|current.*location/i.test(hint)) {{ if (setVal(el, d.city || d.location)) count++; }}
-    else if (/state|province|region/i.test(hint)) {{ if (setVal(el, d.state)) count++; }}
-    else if (/postal|zip|pincode/i.test(hint)) {{ if (setVal(el, d.postal_code)) count++; }}
-    else if (/address/i.test(hint) && !/email/i.test(hint)) {{ if (setVal(el, d.location)) count++; }}
+    else if (/\\bcity\\b|current.*location/i.test(hint) && !/company|employer|school|office|work\\s*location|preferred|relocat|ip\\s*address/i.test(hint)) {{ if (setVal(el, d.city || d.location)) count++; }}
+    else if (/\\bstate\\b|province|\\bregion\\b/i.test(hint) && !/company|employer|school|visa|citizen|birth/i.test(hint)) {{ if (setVal(el, d.state)) count++; }}
+    else if (/postal|\\bzip\\b|pincode|pin.*code/i.test(hint) && !/company|employer|billing|shipping/i.test(hint)) {{ if (setVal(el, d.postal_code)) count++; }}
+    else if (/street\\s*address|residential\\s*address|home\\s*address|mailing\\s*address|current\\s*address/i.test(hint) && !/ip\\s*address|e[\\s-]?mail|company|employer/i.test(hint)) {{ if (setVal(el, d.location)) count++; }}
 
     /* Education */
-    else if (/school|university|college|institution/i.test(hint)) {{ if (setVal(el, d.school)) count++; }}
-    else if (/degree|qualification/i.test(hint)) {{ if (setVal(el, d.degree)) count++; }}
-    else if (/major|discipline|field.*study/i.test(hint)) {{ if (setVal(el, d.major)) count++; }}
-    else if (/grad.*year|end.*date|completion.*year/i.test(hint)) {{ if (setVal(el, d.grad_year)) count++; }}
-    else if (/gpa|cgpa|grade|percentage/i.test(hint)) {{ if (setVal(el, d.gpa)) count++; }}
+    else if (/school|university|college|institution/i.test(hint) && !/high\\s*school|secondary|10th|12th/i.test(hint)) {{ if (setVal(el, d.school)) count++; }}
+    else if (/\\bdegree\\b|qualification/i.test(hint)) {{ if (setVal(el, d.degree)) count++; }}
+    else if (/\\bmajor\\b|discipline|field.*study/i.test(hint)) {{ if (setVal(el, d.major)) count++; }}
+    else if (/grad(uation)?\\s*(year|date)|expected\\s*graduation|completion\\s*year|year\\s*of\\s*(passing|graduation)/i.test(hint) && elType !== 'date' && elType !== 'month') {{ if (setVal(el, d.grad_year)) count++; }}
+    else if (/\\b(c?gpa|grade\\s*point)\\b/i.test(hint)) {{ if (setVal(el, d.gpa)) count++; }}
 
-    /* Experience & Comp */
-    else if (/current.*company|recent.*company|employer/i.test(hint)) {{ if (setVal(el, d.current_company)) count++; }}
-    else if (/current.*title|job.*title|designation/i.test(hint)) {{ if (setVal(el, d.current_title)) count++; }}
-    else if (/years.*exp|total.*exp/i.test(hint)) {{ if (setVal(el, d.years_of_experience)) count++; }}
-    else if (/notice.*period|availability/i.test(hint)) {{ if (setVal(el, d.notice_period)) count++; }}
-    else if (/expected.*salary|expected.*ctc|salary.*expectation/i.test(hint)) {{ if (setVal(el, d.expected_salary)) count++; }}
+    /* Experience (never auto-fill salary due to currency/stipend mismatch risk) */
+    else if (/(current|most\\s*recent|present)\\s*(company|employer|organization|org)/i.test(hint)) {{ if (setVal(el, d.current_company)) count++; }}
+    else if (/(current|most\\s*recent|present)\\s*(job\\s*)?(title|role|designation|position)/i.test(hint)) {{ if (setVal(el, d.current_title)) count++; }}
+    else if (/((total|overall)\\s*years?\\s*(of\\s*)?(work\\s*)?exp|years?\\s*of\\s*(professional|work|industry)\\s*exp)/i.test(hint) && !notSkillYoe.test(hint)) {{ if (setVal(el, d.years_of_experience)) count++; }}
+    else if (/notice\\s*period/i.test(hint)) {{ if (setVal(el, d.notice_period)) count++; }}
   }}
 
   /* 2. Select Dropdowns (only fill when user has explicit value) */
@@ -352,6 +419,25 @@ def _generate_universal_autofill_js(payload: dict) -> str:
 }})();"""
 
 
+def _normalize_apply_url(raw: Optional[str]) -> str:
+    """Return a safe http(s) URL or empty string for placeholders/invalid schemes."""
+    if not raw or not isinstance(raw, str):
+        return ""
+    val = raw.strip()
+    if not val or any(ch.isspace() for ch in val):
+        return ""
+    lower = val.lower()
+    if lower in {"screenshot upload", "pasted jd", "manual", "n/a", "none", "unknown"}:
+        return ""
+    if lower.startswith(("javascript:", "data:", "file:", "mailto:", "blob:")):
+        return ""
+    if lower.startswith(("http://", "https://")):
+        return val
+    if re.match(r"^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/.*)?$", val):
+        return f"https://{val}"
+    return ""
+
+
 def build_autofill_packet(user_id: str, url: Optional[str] = None, job_id: Optional[str] = None) -> dict:
     """
     Synthesizes the complete Copilot Auto-Fill kit for a user and target job:
@@ -403,9 +489,13 @@ def build_autofill_packet(user_id: str, url: Optional[str] = None, job_id: Optio
         if j_res.data:
             job_row = j_res.data[0]
 
-    company = (job_row.get("company") if job_row else None) or "the organization"
-    role_title = (job_row.get("role_title") if job_row else None) or "Software Engineer"
-    apply_url = (job_row.get("official_apply_url") or job_row.get("url") if job_row else None) or url or ""
+    company = ((job_row.get("company") if job_row else None) or "").strip()
+    role_title = ((job_row.get("role_title") if job_row else None) or "").strip()
+    apply_url = (
+        _normalize_apply_url(job_row.get("official_apply_url") if job_row else None)
+        or _normalize_apply_url(job_row.get("url") if job_row else None)
+        or _normalize_apply_url(url)
+    )
     resolved_job_id = job_row.get("id") if job_row else job_id
 
     recommended_resume_title = default_resume_title
@@ -425,8 +515,13 @@ def build_autofill_packet(user_id: str, url: Optional[str] = None, job_id: Optio
 
     if not matched_skills and job_row and job_row.get("required_skills"):
         matched_skills = job_row["required_skills"][:6]
-    if not matched_skills:
-        matched_skills = ["Python", "SQL", "Software Engineering", "FastAPI", "React", "APIs"]
+    if not matched_skills and primary_resume.get("skills_summary"):
+        parsed_skills = [
+            s.strip()
+            for s in re.split(r"[,|•\n]", str(primary_resume.get("skills_summary") or ""))
+            if s.strip()
+        ]
+        matched_skills = parsed_skills[:8]
 
     # Check for saved cover letter draft
     cover_letter = ""
@@ -441,23 +536,35 @@ def build_autofill_packet(user_id: str, url: Optional[str] = None, job_id: Optio
     skills_str = ", ".join(matched_skills[:5])
     candidate_signoff = full_name or "Candidate"
 
-    if not cover_letter:
-        cover_letter = (
-            f"Dear Hiring Team at {company},\n\n"
-            f"I am excited to apply for the {role_title} position at {company}. "
-            f"With hands-on experience building production systems using {skills_str}, "
-            f"I have consistently delivered clean, scalable solutions aligned with modern engineering standards.\n\n"
-            f"What draws me to {company} is the opportunity to contribute directly to high-impact products while collaborating with a strong technical team. "
-            f"I have attached my resume ({recommended_resume_title}) and would welcome the opportunity to discuss how my background aligns with your current needs.\n\n"
-            f"Best regards,\n{candidate_signoff}"
-            + (f"\n{email}" if email else "")
-            + (f" | {phone}" if phone else "")
-        )
+    why_company_pitch = ""
+    if company and role_title:
+        if not cover_letter:
+            skills_clause = (
+                f"With hands-on experience building systems using {skills_str}, "
+                if skills_str
+                else ""
+            )
+            cover_letter = (
+                f"Dear Hiring Team at {company},\n\n"
+                f"I am excited to apply for the {role_title} position at {company}. "
+                f"{skills_clause}"
+                f"I focus on delivering clean, reliable solutions aligned with modern engineering standards.\n\n"
+                f"What draws me to {company} is the opportunity to contribute directly to high-impact products while collaborating with a strong technical team. "
+                f"I have attached my resume ({recommended_resume_title}) and would welcome the opportunity to discuss how my background aligns with your current needs.\n\n"
+                f"Best regards,\n{candidate_signoff}"
+                + (f"\n{email}" if email else "")
+                + (f" | {phone}" if phone else "")
+            )
 
-    why_company_pitch = (
-        f"I am strongly interested in the {role_title} role at {company} because my technical foundation in {skills_str} "
-        f"aligns directly with the core responsibilities of this team. I thrive in fast-paced engineering environments and am eager to make an immediate impact."
-    )
+        pitch_skills_clause = (
+            f" because my technical foundation in {skills_str} aligns directly with the core responsibilities of this team."
+            if skills_str
+            else " and would welcome the opportunity to contribute my engineering background to this team."
+        )
+        why_company_pitch = (
+            f"I am strongly interested in the {role_title} role at {company}{pitch_skills_clause} "
+            f"I thrive in fast-paced engineering environments and am eager to make an immediate impact."
+        )
 
     loc_parts = [p.strip() for p in location.split(",") if p.strip()] if location else []
     parsed_city = extended_meta.get("city") or (loc_parts[0] if loc_parts else "")
@@ -554,12 +661,12 @@ def solve_application_questions(request: Request, req: SolveQuestionsRequest, us
     primary_resume = res_resp.data[0] if res_resp.data else {}
 
     candidate_name = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip() or "Candidate"
-    skills_summary = primary_resume.get("skills_summary") or "Python, FastAPI, Next.js, SQL, Machine Learning, Distributed Systems"
+    skills_summary = primary_resume.get("skills_summary") or ""
     raw_content = primary_resume.get("raw_content") or ""
     resume_context = raw_content[:3500] if raw_content else skills_summary
 
-    company = req.company or "Target Company"
-    role_title = req.role_title or "Software Engineer"
+    company = (req.company or "").strip()
+    role_title = (req.role_title or "").strip()
 
     # Filter up to 20 questions to solve; flag sensitive & prompt-injection questions for manual review
     target_questions = req.questions[:20]
@@ -601,8 +708,8 @@ def solve_application_questions(request: Request, req: SolveQuestionsRequest, us
 
     if llm_questions:
         prompt = f"""You are JobCopilot AI Assistant generating authentic, grounded job application answers for candidate {candidate_name}.
-Target Company: {company}
-Target Role: {role_title}
+Target Company: {company or '(not specified — do NOT invent a company name)'}
+Target Role: {role_title or '(not specified — do NOT invent a role title)'}
 
 Candidate Resume Context:
 {resume_context}

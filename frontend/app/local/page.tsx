@@ -660,7 +660,12 @@ export default function LocalJobsPage() {
           isOpen={!!autoFillData}
           data={autoFillData}
           onClose={() => setAutoFillData(null)}
-          onMarkApplied={() => setTrackedIds((prev) => ({ ...prev, [autoFillData.id]: true }))}
+          onMarkApplied={() => {
+            if (autoFillData?.id) {
+              trackMutation.mutate(autoFillData)
+            }
+            setAutoFillData(null)
+          }}
         />
       )}
     </div>

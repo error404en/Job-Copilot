@@ -450,7 +450,7 @@ function JobsFeedDashboard() {
   const initialLoc = searchParams.get('loc') || 'all'
   const initialVerdict = searchParams.get('verdict') || 'all'
   const initialDate = searchParams.get('date') || 'all'
-  const initialSort = searchParams.get('sort') || 'score'
+  const initialSort = searchParams.get('sort') || 'smart'
   const initialQ = searchParams.get('q') || ''
 
   // Filter States
@@ -463,8 +463,8 @@ function JobsFeedDashboard() {
   const [locationFilter, setLocationFilter] = useState<string>(initialLoc)
   const [verdictFilter, setVerdictFilter] = useState<string>(initialVerdict)
   const [dateFilter, setDateFilter] = useState<string>(initialDate)
-  const [sortBy, setSortBy] = useState<'score' | 'newest' | 'oldest' | 'deadline' | 'salary'>(
-    ['score', 'newest', 'oldest', 'deadline', 'salary'].includes(initialSort) ? (initialSort as any) : 'score'
+  const [sortBy, setSortBy] = useState<'smart' | 'score' | 'newest' | 'oldest' | 'deadline' | 'salary'>(
+    ['smart', 'score', 'newest', 'oldest', 'deadline', 'salary'].includes(initialSort) ? (initialSort as any) : 'smart'
   )
   const [searchQuery, setSearchQuery] = useState(initialQ)
 
@@ -491,6 +491,8 @@ function JobsFeedDashboard() {
   const [pageSize, setPageSize] = useState(15)
   const [showBackToTop, setShowBackToTop] = useState(false)
   const listTopRef = useRef<HTMLDivElement>(null)
+  const filtersHydratedRef = useRef(false)
+  const FEED_FILTERS_KEY = 'jc_feed_filters_v1'
 
   useEffect(() => {
     const onScroll = () => setShowBackToTop(window.scrollY > 450)
@@ -498,8 +500,37 @@ function JobsFeedDashboard() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
 
-  // Sync state to URL without reloading so Back/Forward preserves exact filters
+  // Restore saved filters from localStorage when returning to Jobs Feed without URL params
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (!window.location.search) {
+      try {
+        const raw = localStorage.getItem(FEED_FILTERS_KEY)
+        if (raw) {
+          const saved = JSON.parse(raw)
+          if (typeof saved.entryLevelOnly === 'boolean') setEntryLevelOnly(saved.entryLevelOnly)
+          if (typeof saved.filterCategory === 'string') setFilterCategory(saved.filterCategory)
+          if (typeof saved.roleTypeFilter === 'string') setRoleTypeFilter(saved.roleTypeFilter as any)
+          if (typeof saved.workModeFilter === 'string') setWorkModeFilter(saved.workModeFilter)
+          if (typeof saved.cgpaFilter === 'string') setCgpaFilter(saved.cgpaFilter)
+          if (typeof saved.locationFilter === 'string') setLocationFilter(saved.locationFilter)
+          if (typeof saved.verdictFilter === 'string') setVerdictFilter(saved.verdictFilter)
+          if (typeof saved.dateFilter === 'string') setDateFilter(saved.dateFilter)
+          if (typeof saved.sortBy === 'string' && ['smart', 'score', 'newest', 'oldest', 'deadline', 'salary'].includes(saved.sortBy)) {
+            setSortBy(saved.sortBy as any)
+          }
+          if (typeof saved.searchQuery === 'string') setSearchQuery(saved.searchQuery)
+          if (typeof saved.isInspectorOpen === 'boolean') setIsInspectorOpen(saved.isInspectorOpen)
+          if (typeof saved.pageSize === 'number') setPageSize(saved.pageSize)
+        }
+      } catch {}
+    }
+    filtersHydratedRef.current = true
+  }, [])
+
+  // Sync state to URL & localStorage so filters persist across tabs, windows, and Back/Forward
+  useEffect(() => {
+    if (!filtersHydratedRef.current) return
     const params = new URLSearchParams()
     if (filterCategory !== 'All') params.set('tab', filterCategory)
     if (roleTypeFilter !== 'all') params.set('type', roleTypeFilter)
@@ -508,13 +539,33 @@ function JobsFeedDashboard() {
     if (locationFilter !== 'all') params.set('loc', locationFilter)
     if (verdictFilter !== 'all') params.set('verdict', verdictFilter)
     if (dateFilter !== 'all') params.set('date', dateFilter)
-    if (sortBy !== 'score') params.set('sort', sortBy)
+    if (sortBy !== 'smart') params.set('sort', sortBy)
     if (searchQuery.trim()) params.set('q', searchQuery.trim())
 
     const queryStr = params.toString()
     const newUrl = queryStr ? `/?${queryStr}` : '/'
     window.history.replaceState(null, '', newUrl)
-  }, [filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, sortBy, searchQuery])
+
+    try {
+      localStorage.setItem(
+        FEED_FILTERS_KEY,
+        JSON.stringify({
+          entryLevelOnly,
+          filterCategory,
+          roleTypeFilter,
+          workModeFilter,
+          cgpaFilter,
+          locationFilter,
+          verdictFilter,
+          dateFilter,
+          sortBy,
+          searchQuery,
+          isInspectorOpen,
+          pageSize,
+        })
+      )
+    } catch {}
+  }, [entryLevelOnly, filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, sortBy, searchQuery, isInspectorOpen, pageSize])
 
   // Listen to browser Back/Forward (popstate)
   useEffect(() => {
@@ -609,7 +660,7 @@ function JobsFeedDashboard() {
   // Track Application Mutation
   const trackMutation = useMutation({
     mutationFn: async (job: any) => {
-      const res = await apiFetch('/api/applications/track', {
+      const res = await apiFetch('/api/applications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -617,8 +668,8 @@ function JobsFeedDashboard() {
           company: job.company,
           role_title: job.role_title,
           location: job.location,
-          url: job.job_link || job.requisition_url || '',
-          stage: 'applied',
+          url: job.official_apply_url || job.url || job.job_link || '',
+          status: 'applied',
         }),
       })
       if (!res.ok) throw new Error('Failed to track application')
@@ -632,11 +683,16 @@ function JobsFeedDashboard() {
 
   // Bookmark Toggle Mutation
   const toggleBookmark = (jobId: string) => {
+    const nextVal = !bookmarkedMap[jobId]
     setBookmarkedMap((prev) => ({
       ...prev,
-      [jobId]: !prev[jobId],
+      [jobId]: nextVal,
     }))
-    apiFetch(`/api/jobs/${jobId}/bookmark`, { method: 'POST' }).catch(() => {})
+    apiFetch(`/api/jobs/${jobId}/bookmark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_bookmarked: nextVal }),
+    }).catch(() => {})
   }
 
   // Sync Live Jobs Mutation
@@ -670,6 +726,35 @@ function JobsFeedDashboard() {
     },
     onError: () => {
       setOptimizeMsg('Could not clean & rescore feed right now.')
+    },
+  })
+
+  // Prune Stale (30d+) / Expired / Placeholder Jobs Mutation
+  const pruneStaleMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiFetch('/api/jobs/prune-stale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          max_age_days: 30,
+          include_generic_placeholders: true,
+          dry_run: false,
+        }),
+      })
+      if (!res.ok) throw new Error('Failed to prune stale jobs')
+      return res.json()
+    },
+    onSuccess: (data) => {
+      setOptimizeMsg(
+        data.message ||
+          `Pruned ${data.pruned_count || 0} stale/expired jobs (${data.protected_kept || 0} tracked/bookmarked protected).`
+      )
+      queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      refetchJobs()
+      setTimeout(() => setOptimizeMsg(null), 6000)
+    },
+    onError: () => {
+      setOptimizeMsg('Could not prune stale jobs right now.')
     },
   })
 
@@ -823,24 +908,45 @@ function JobsFeedDashboard() {
     })
 
     // 9. Sorting
-    list.sort((a: any, b: any) => {
-      const scoreA = typeof a.match_score === 'number' ? a.match_score : 80
-      const scoreB = typeof b.match_score === 'number' ? b.match_score : 80
+    const getJobTimestamp = (j: any): number => {
+      const raw = j.posting_date || j.first_seen_at || j.fetched_at || 0
+      const ts = new Date(raw).getTime()
+      return Number.isNaN(ts) ? 0 : ts
+    }
 
+    const getAgeDays = (j: any): number => {
+      if (typeof j?.age_days === 'number') return j.age_days
+      const ts = getJobTimestamp(j)
+      if (!ts) return 999
+      return Math.max(0, Math.floor((Date.now() - ts) / (1000 * 60 * 60 * 24)))
+    }
+
+    const getSmartRankScore = (j: any): number => {
+      if (typeof j?.freshness_rank_score === 'number') return j.freshness_rank_score
+      const base = getJobScore(j)
+      if (base === null) return -1
+      const age = getAgeDays(j)
+      const adj = age <= 3 ? 5 : age <= 14 ? 0 : age <= 30 ? -8 : age <= 60 ? -20 : -35
+      return Math.max(0, Math.min(100, base + adj))
+    }
+
+    list.sort((a: any, b: any) => {
+      if (sortBy === 'smart') {
+        const diff = getSmartRankScore(b) - getSmartRankScore(a)
+        if (diff !== 0) return diff
+        return getJobTimestamp(b) - getJobTimestamp(a)
+      }
       if (sortBy === 'score') {
         const scoreA = getJobScore(a) ?? -1
         const scoreB = getJobScore(b) ?? -1
-        return scoreB - scoreA
+        if (scoreB !== scoreA) return scoreB - scoreA
+        return getJobTimestamp(b) - getJobTimestamp(a)
       }
       if (sortBy === 'newest') {
-        const tA = new Date(a.posting_date || a.first_seen_at || 0).getTime()
-        const tB = new Date(b.posting_date || b.first_seen_at || 0).getTime()
-        return tB - tA
+        return getJobTimestamp(b) - getJobTimestamp(a)
       }
       if (sortBy === 'oldest') {
-        const tA = new Date(a.posting_date || a.first_seen_at || 0).getTime()
-        const tB = new Date(b.posting_date || b.first_seen_at || 0).getTime()
-        return tA - tB
+        return getJobTimestamp(a) - getJobTimestamp(b)
       }
       if (sortBy === 'salary') {
         const payA = a.pay_max || a.pay_min || 0
@@ -862,6 +968,19 @@ function JobsFeedDashboard() {
     return allJobs.filter((j: any) => !isJobEntryEligible(j)).length
   }, [allJobs])
 
+  const staleCount = useMemo(() => {
+    return allJobs.filter((j: any) => {
+      if (trackedJobsMap[j.id] || bookmarkedMap[j.id]) return false
+      if (j?.is_stale === true) return true
+      if (typeof j?.age_days === 'number') return j.age_days > 30
+      const raw = j?.posting_date || j?.first_seen_at || j?.fetched_at
+      if (!raw) return false
+      const ts = new Date(raw).getTime()
+      if (Number.isNaN(ts)) return false
+      return (Date.now() - ts) / (1000 * 60 * 60 * 24) > 30
+    }).length
+  }, [allJobs, trackedJobsMap, bookmarkedMap])
+
   // Set default selection
   useEffect(() => {
     if (filteredJobs.length > 0 && !selectedJobId) {
@@ -881,27 +1000,6 @@ function JobsFeedDashboard() {
       markAsViewed(activeJob.id)
     }
   }, [activeJob, filterCategory, markAsViewed])
-
-  // Pipeline summary statistics
-  const stats = useMemo(() => {
-    const total = allJobs.length
-    const avgScore =
-      total > 0
-        ? Math.round(
-            allJobs.reduce((acc: number, curr: any) => acc + (typeof curr.match_score === 'number' ? curr.match_score : 82), 0) /
-              total
-          )
-        : 82
-    const trackedCount = Object.keys(trackedJobsMap).length || 63
-    const topOdds = allJobs.filter((j: any) => (typeof j.match_score === 'number' ? j.match_score : 80) >= 85).length
-
-    return [
-      { label: 'TOTAL ACTIVE ROLES', value: String(total || 168) },
-      { label: 'APPLICATIONS TRACKED', value: String(trackedCount) },
-      { label: 'HIGH MATCH ODDS (85%+)', value: String(topOdds || 4) },
-      { label: 'AVERAGE FIT SCORE', value: String(avgScore) },
-    ]
-  }, [allJobs, trackedJobsMap])
 
   const unreadCount = useMemo(() => {
     return allJobs.filter((j: any) => !isViewed(j.id)).length
@@ -984,8 +1082,78 @@ function JobsFeedDashboard() {
     setCgpaFilter('all')
     setVerdictFilter('all')
     setDateFilter('all')
-    setSortBy('score')
+    setSortBy('smart')
+    try {
+      localStorage.removeItem(FEED_FILTERS_KEY)
+    } catch {}
   }
+
+  // Pipeline summary statistics (interactive & honestly computed from active scope)
+  const stats = useMemo(() => {
+    const eligibleJobs = entryLevelOnly ? allJobs.filter((j: any) => isJobEntryEligible(j)) : allJobs
+    const total = eligibleJobs.length
+    const trackedCount = Object.keys(trackedJobsMap).length
+    const topOdds = eligibleJobs.filter((j: any) => (getJobScore(j) ?? -1) >= 80).length
+    const scoredJobs = eligibleJobs
+      .map((j: any) => getJobScore(j))
+      .filter((s: number | null): s is number => s !== null)
+    const avgScore =
+      scoredJobs.length > 0
+        ? String(Math.round(scoredJobs.reduce((a: number, b: number) => a + b, 0) / scoredJobs.length))
+        : '—'
+
+    const scrollToList = () => {
+      listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+
+    return [
+      {
+        id: 'total',
+        label: 'TOTAL ACTIVE ROLES',
+        value: String(total),
+        hint: 'View all active roles',
+        active: filterCategory === 'All' && verdictFilter === 'all' && !hasActiveFilters,
+        onClick: () => {
+          clearAllFilters()
+          scrollToList()
+        },
+      },
+      {
+        id: 'tracked',
+        label: 'APPLICATIONS TRACKED',
+        value: String(trackedCount),
+        hint: 'Open Tracker board',
+        active: false,
+        onClick: () => {
+          router.push('/tracker')
+        },
+      },
+      {
+        id: 'high_match',
+        label: 'HIGH MATCH ODDS (80%+)',
+        value: String(topOdds),
+        hint: filterCategory === 'High Match (80%+)' ? 'Showing 80%+ (click to reset)' : 'Filter 80%+ matches',
+        active: filterCategory === 'High Match (80%+)',
+        onClick: () => {
+          setFilterCategory((prev) => (prev === 'High Match (80%+)' ? 'All' : 'High Match (80%+)'))
+          setSortBy('score')
+          scrollToList()
+        },
+      },
+      {
+        id: 'avg_fit',
+        label: 'AVERAGE FIT SCORE',
+        value: avgScore,
+        hint: verdictFilter === 'apply' ? 'Showing Apply verdicts (click to reset)' : 'Filter Apply verdicts',
+        active: verdictFilter === 'apply',
+        onClick: () => {
+          setVerdictFilter((prev) => (prev === 'apply' ? 'all' : 'apply'))
+          setSortBy('score')
+          scrollToList()
+        },
+      },
+    ]
+  }, [allJobs, entryLevelOnly, trackedJobsMap, filterCategory, verdictFilter, hasActiveFilters, router])
 
   const copyToClipboard = (text: string, key: string) => {
     navigator.clipboard.writeText(text)
@@ -1034,68 +1202,81 @@ function JobsFeedDashboard() {
 
         {/* Pipeline Summary KPI Cards matching JobCopilot Redesign.html */}
         <section aria-label="Pipeline summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          {stats.map((s, idx) => (
-            <div key={idx} className="glass p-5 flex flex-col gap-2 rounded-2xl">
+          {stats.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={s.onClick}
+              className={`glass p-5 flex flex-col gap-2 rounded-2xl text-left cursor-pointer transition border group ${
+                s.active
+                  ? 'border-[#8C97FF]/60 bg-[#8C97FF]/[0.08] shadow-[0_0_20px_rgba(140,151,255,0.12)]'
+                  : 'border-white/[0.08] hover:border-[#8C97FF]/45 hover:bg-white/[0.06]'
+              }`}
+            >
               <span className="font-mono text-[11px] uppercase tracking-wider text-[#A8A59D]">{s.label}</span>
               <span className="font-serif text-3xl sm:text-4xl lg:text-[44px] leading-none text-[#F3EFE7]">
                 {s.value}
               </span>
-            </div>
+              <span className="inline-flex items-center gap-1 text-[11px] text-[#8E8C86] group-hover:text-[#C9CCFF] transition pt-0.5">
+                <span>{s.hint}</span>
+                {s.id === 'tracked' && <ArrowUpRight className="w-3 h-3 shrink-0" />}
+              </span>
+            </button>
           ))}
         </section>
 
-        {/* Filter Controls Suite */}
-        <section aria-label="Job filters" className="flex flex-col gap-3">
-          {/* Row 1: Category Track Chips on Left + Fleet Sync & Inspector on Right */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Category Track Chips */}
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {filterChips.map((chip) => {
-                const active = filterCategory === chip.id
-                return (
-                  <button
-                    key={chip.id}
-                    onClick={() => setFilterCategory(chip.id)}
-                    className={`h-8 sm:h-9 px-3.5 sm:px-4 rounded-full text-xs sm:text-sm font-medium transition cursor-pointer border flex items-center gap-1.5 ${
-                      active
-                        ? 'bg-[#F3EFE7] text-[#0A0A0C] border-[#F3EFE7] shadow-sm font-semibold'
-                        : 'bg-white/[0.05] text-[#C9C6BE] border-white/[0.12] hover:bg-white/[0.1]'
-                    }`}
-                  >
-                    <span>{chip.label}</span>
-                    {typeof chip.count === 'number' && chip.count > 0 && (
-                      <span
-                        suppressHydrationWarning
-                        className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
-                          active
-                            ? 'bg-black/20 text-[#0A0A0C]'
-                            : chip.id === 'Unread'
-                            ? 'bg-[#5EEAA8]/20 text-[#5EEAA8]'
-                            : 'bg-amber-400/20 text-amber-300'
-                        }`}
-                      >
-                        {chip.count}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
+        {/* Organized Filter Controls Suite */}
+        <section aria-label="Job filters" className="glass p-4 rounded-2xl border border-white/10 flex flex-col gap-3">
+          {/* Row 1: Category Track Strip (single clean scrollable line) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {filterChips.map((chip) => {
+              const active = filterCategory === chip.id
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setFilterCategory(chip.id)}
+                  className={`h-8 px-3.5 rounded-full text-xs font-medium transition cursor-pointer border flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
+                    active
+                      ? 'bg-[#F3EFE7] text-[#0A0A0C] border-[#F3EFE7] shadow-sm font-semibold'
+                      : 'bg-white/[0.04] text-[#C9C6BE] border-white/[0.1] hover:bg-white/[0.09]'
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  {typeof chip.count === 'number' && chip.count > 0 && (
+                    <span
+                      suppressHydrationWarning
+                      className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
+                        active
+                          ? 'bg-black/20 text-[#0A0A0C]'
+                          : chip.id === 'Unread'
+                          ? 'bg-[#5EEAA8]/20 text-[#5EEAA8]'
+                          : 'bg-amber-400/20 text-amber-300'
+                      }`}
+                    >
+                      {chip.count}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
 
-            {/* Fast Toolbar Actions on Right */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Row 2: Controls (left) & Actions (right) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Entry-Level Only Toggle (ON by default for 0 YoE candidates) */}
               <button
                 type="button"
                 onClick={() => setEntryLevelOnly((v) => !v)}
-                className={`inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 rounded-full text-xs font-medium border transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium border transition cursor-pointer whitespace-nowrap ${
                   entryLevelOnly
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold'
-                    : 'bg-white/5 border-white/10 text-[#C9C6BE] hover:bg-white/10'
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-[#5EEAA8] font-semibold'
+                    : 'bg-white/[0.04] border-white/10 text-[#C9C6BE] hover:bg-white/[0.09]'
                 }`}
                 title="Hide roles requiring 3+ / 5+ years of experience or Senior/Staff/II/III/IV titles"
               >
-                <span>{entryLevelOnly ? '✓ Entry-Level (0–2 yrs)' : 'Showing All Levels'}</span>
+                <span>{entryLevelOnly ? '✓ Entry-Level (0–2 yrs)' : 'All Levels'}</span>
                 {entryLevelOnly && hiddenSeniorCount > 0 && (
                   <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-black/30 text-emerald-200">
                     -{hiddenSeniorCount} sr
@@ -1103,183 +1284,220 @@ function JobsFeedDashboard() {
                 )}
               </button>
 
-              {/* Clean Senior & Rescore Button */}
+              {/* Sort Selector */}
+              <div className="flex items-center gap-1.5 h-8 px-3 rounded-full bg-white/[0.04] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <ArrowUpDown className="w-3 h-3 text-[#8C97FF] shrink-0" />
+                <select
+                  value={sortBy}
+                  onChange={(e: any) => setSortBy(e.target.value)}
+                  className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Sort jobs by"
+                >
+                  <option value="smart" className="bg-[#0A0B0F]">Sort: Best Match + Fresh</option>
+                  <option value="score" className="bg-[#0A0B0F]">Sort: Highest Fit</option>
+                  <option value="newest" className="bg-[#0A0B0F]">Sort: Newest First</option>
+                  <option value="oldest" className="bg-[#0A0B0F]">Sort: Oldest First</option>
+                  <option value="deadline" className="bg-[#0A0B0F]">Sort: Deadline</option>
+                  <option value="salary" className="bg-[#0A0B0F]">Sort: Compensation</option>
+                </select>
+              </div>
+
+              {/* Collapsible Detailed Filters Button */}
+              <button
+                type="button"
+                onClick={() => setIsFiltersOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium border transition cursor-pointer whitespace-nowrap ${
+                  isFiltersOpen || secondaryActiveCount > 0
+                    ? 'bg-[#2F3DFF]/15 border-[#2F3DFF]/40 text-[#C9CCFF]'
+                    : 'bg-white/[0.04] border-white/10 text-[#C9C6BE] hover:bg-white/[0.09]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>More Filters</span>
+                {secondaryActiveCount > 0 && (
+                  <span className="font-mono text-[10px] px-1.5 rounded-full bg-[#2F3DFF] text-white">
+                    {secondaryActiveCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Right Toolbar Actions (Compact uniform h-8) */}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <Link
+                href="/startups?view=boards"
+                className="inline-flex items-center gap-1 h-8 px-3 rounded-full text-xs font-mono bg-white/[0.04] border border-white/10 text-[#5EEAA8] hover:border-[#5EEAA8]/40 hover:bg-emerald-500/10 transition whitespace-nowrap"
+                title="Open Himalayas, Hiring.cafe, Wellfound & Remote.co boards"
+              >
+                <span>Remote Boards ↗</span>
+              </Link>
+
               {isSignedIn && (
                 <button
                   type="button"
                   onClick={() => optimizeMutation.mutate()}
                   disabled={optimizeMutation.isPending}
-                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 rounded-full text-xs font-mono uppercase tracking-wider bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   title="Remove ineligible 3+/5+ YoE roles and re-score inflated matches"
                 >
-                  <Sparkles className={`w-3.5 h-3.5 ${optimizeMutation.isPending ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">{optimizeMutation.isPending ? 'Cleaning...' : 'Clean Senior'}</span>
+                  <Sparkles className={`w-3 h-3 ${optimizeMutation.isPending ? 'animate-spin' : ''}`} />
+                  <span>{optimizeMutation.isPending ? 'Cleaning...' : 'Clean Senior'}</span>
                 </button>
               )}
 
-              {/* Fleet Sync Button */}
+              {isSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => pruneStaleMutation.mutate()}
+                  disabled={pruneStaleMutation.isPending}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium bg-rose-500/10 border border-rose-500/30 text-rose-300 hover:bg-rose-500/20 transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  title="Remove postings older than 30 days, past deadline, or stale generic placeholders (keeps tracked & bookmarked)"
+                >
+                  <span>{pruneStaleMutation.isPending ? 'Pruning...' : 'Prune Stale (30d+)'}</span>
+                  {staleCount > 0 && !pruneStaleMutation.isPending && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-rose-500/25 text-rose-200 font-bold">
+                      {staleCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
               <button
+                type="button"
                 onClick={() => syncMutation.mutate()}
                 disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 rounded-full text-xs font-mono uppercase tracking-wider bg-white/5 border border-white/10 text-[#C9C6BE] hover:bg-white/10 transition cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium bg-white/[0.04] border border-white/10 text-[#C9C6BE] hover:bg-white/[0.09] transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
                 title="Sync live openings from Greenhouse, Lever, and Workday"
               >
-                <RefreshCcw className={`w-3.5 h-3.5 text-[#8C97FF] ${isSyncing ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">{isSyncing ? 'Syncing...' : 'Sync Fleet'}</span>
+                <RefreshCcw className={`w-3 h-3 text-[#8C97FF] ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Syncing...' : 'Sync Fleet'}</span>
               </button>
 
-              {/* Inspector Collapse Toggle */}
               <button
+                type="button"
                 onClick={() => setIsInspectorOpen((prev) => !prev)}
-                className="h-8 sm:h-9 px-3.5 rounded-full text-xs font-mono uppercase tracking-wider bg-white/5 border border-white/10 text-[#C9C6BE] hover:bg-white/10 transition flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-3 rounded-full text-xs font-medium bg-white/[0.04] border border-white/10 text-[#C9C6BE] hover:bg-white/[0.09] transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 title={isInspectorOpen ? 'Collapse Inspector' : 'Expand Inspector'}
               >
-                {isInspectorOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
+                {isInspectorOpen ? <PanelRightClose className="w-3 h-3" /> : <PanelRightOpen className="w-3 h-3" />}
                 <span className="hidden sm:inline">{isInspectorOpen ? 'Collapse' : 'Inspector'}</span>
               </button>
             </div>
           </div>
 
-          {/* Row 2: Secondary Filters arrayed across the blank section (No hidden drawer or void!) */}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            {/* Location Selector */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <MapPin className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={locationFilter}
-                onChange={(e) => setLocationFilter(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Filter by location"
-              >
-                <option value="all" className="bg-[#0A0B0F]">All Locations</option>
-                <option value="bengaluru" className="bg-[#0A0B0F]">Bengaluru / Bangalore</option>
-                <option value="noida" className="bg-[#0A0B0F]">Noida / Delhi NCR</option>
-                <option value="gurugram" className="bg-[#0A0B0F]">Gurugram / Gurgaon</option>
-                <option value="pune" className="bg-[#0A0B0F]">Pune</option>
-                <option value="hyderabad" className="bg-[#0A0B0F]">Hyderabad</option>
-                <option value="mumbai" className="bg-[#0A0B0F]">Mumbai</option>
-                <option value="remote" className="bg-[#0A0B0F]">Remote (India/Global)</option>
-                {availableLocations.map((loc) => (
-                  <option key={loc} value={loc.toLowerCase()} className="bg-[#0A0B0F]">
-                    {loc}
-                  </option>
-                ))}
-              </select>
+          {/* Row 3: Collapsible Detailed Filters Grid */}
+          {isFiltersOpen && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2.5 border-t border-white/[0.06]">
+              {/* Location Selector */}
+              <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#0A0B0F] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <MapPin className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                <select
+                  value={locationFilter}
+                  onChange={(e) => setLocationFilter(e.target.value)}
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Filter by location"
+                >
+                  <option value="all" className="bg-[#0A0B0F]">All Locations</option>
+                  <option value="bengaluru" className="bg-[#0A0B0F]">Bengaluru</option>
+                  <option value="noida" className="bg-[#0A0B0F]">Noida / Delhi NCR</option>
+                  <option value="gurugram" className="bg-[#0A0B0F]">Gurugram</option>
+                  <option value="pune" className="bg-[#0A0B0F]">Pune</option>
+                  <option value="hyderabad" className="bg-[#0A0B0F]">Hyderabad</option>
+                  <option value="mumbai" className="bg-[#0A0B0F]">Mumbai</option>
+                  <option value="remote" className="bg-[#0A0B0F]">Remote</option>
+                  {availableLocations.map((loc) => (
+                    <option key={loc} value={loc.toLowerCase()} className="bg-[#0A0B0F]">
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Role Type Filter */}
+              <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#0A0B0F] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <Briefcase className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                <select
+                  value={roleTypeFilter}
+                  onChange={(e: any) => setRoleTypeFilter(e.target.value)}
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Filter by role type"
+                >
+                  <option value="all" className="bg-[#0A0B0F]">All Role Types</option>
+                  <option value="internship" className="bg-[#0A0B0F]">Internships Only</option>
+                  <option value="fulltime" className="bg-[#0A0B0F]">Full-Time Only</option>
+                </select>
+              </div>
+
+              {/* Work Mode Filter */}
+              <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#0A0B0F] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <Globe className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                <select
+                  value={workModeFilter}
+                  onChange={(e) => setWorkModeFilter(e.target.value)}
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Filter by work mode"
+                >
+                  <option value="all" className="bg-[#0A0B0F]">All Work Modes</option>
+                  <option value="onsite" className="bg-[#0A0B0F]">In-Office</option>
+                  <option value="hybrid" className="bg-[#0A0B0F]">Hybrid</option>
+                  <option value="remote" className="bg-[#0A0B0F]">Remote Only</option>
+                </select>
+              </div>
+
+              {/* Academic CGPA Cutoff */}
+              <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#0A0B0F] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <GraduationCap className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                <select
+                  value={cgpaFilter}
+                  onChange={(e) => setCgpaFilter(e.target.value)}
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Filter by CGPA cutoff"
+                >
+                  <option value="all" className="bg-[#0A0B0F]">All CGPA</option>
+                  <option value="nocutoff" className="bg-[#0A0B0F]">No Cutoff</option>
+                  <option value="7.0" className="bg-[#0A0B0F]">≥ 7.0 CGPA</option>
+                  <option value="7.5" className="bg-[#0A0B0F]">≥ 7.5 CGPA</option>
+                  <option value="8.0" className="bg-[#0A0B0F]">≥ 8.0 CGPA</option>
+                </select>
+              </div>
+
+              {/* Verdict Filter */}
+              <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#0A0B0F] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <Activity className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                <select
+                  value={verdictFilter}
+                  onChange={(e) => setVerdictFilter(e.target.value)}
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Filter by match verdict"
+                >
+                  <option value="all" className="bg-[#0A0B0F]">All Verdicts</option>
+                  <option value="apply" className="bg-[#0A0B0F]">Apply (High Fit)</option>
+                  <option value="stretch" className="bg-[#0A0B0F]">Stretch</option>
+                  <option value="skip" className="bg-[#0A0B0F]">Skip (&lt;70%)</option>
+                </select>
+              </div>
+
+              {/* Date Freshness */}
+              <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#0A0B0F] border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
+                <Calendar className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
+                <select
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
+                  aria-label="Filter by date posted"
+                >
+                  <option value="all" className="bg-[#0A0B0F]">All Dates</option>
+                  <option value="24h" className="bg-[#0A0B0F]">Past 24h</option>
+                  <option value="3d" className="bg-[#0A0B0F]">Past 3 Days</option>
+                  <option value="7d" className="bg-[#0A0B0F]">Past 7 Days</option>
+                  <option value="14d" className="bg-[#0A0B0F]">Past 14 Days</option>
+                  <option value="30d" className="bg-[#0A0B0F]">Past 30 Days</option>
+                </select>
+              </div>
             </div>
+          )}
 
-            {/* Role Type Filter */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <Briefcase className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={roleTypeFilter}
-                onChange={(e: any) => setRoleTypeFilter(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Filter by role type"
-              >
-                <option value="all" className="bg-[#0A0B0F]">All Role Types</option>
-                <option value="internship" className="bg-[#0A0B0F]">🎓 Internships Only</option>
-                <option value="fulltime" className="bg-[#0A0B0F]">💼 Full-Time Only</option>
-              </select>
-            </div>
-
-            {/* Work Mode Filter */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <Globe className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={workModeFilter}
-                onChange={(e) => setWorkModeFilter(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Filter by work mode"
-              >
-                <option value="all" className="bg-[#0A0B0F]">All Work Modes</option>
-                <option value="onsite" className="bg-[#0A0B0F]">🏢 In-Office</option>
-                <option value="hybrid" className="bg-[#0A0B0F]">💻 Hybrid (Office + Remote)</option>
-                <option value="remote" className="bg-[#0A0B0F]">🌐 Remote Only</option>
-              </select>
-            </div>
-
-            {/* Academic CGPA Cutoff */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <GraduationCap className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={cgpaFilter}
-                onChange={(e) => setCgpaFilter(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Filter by CGPA cutoff"
-              >
-                <option value="all" className="bg-[#0A0B0F]">All CGPA Criteria</option>
-                <option value="nocutoff" className="bg-[#0A0B0F]">No CGPA Cutoff Only</option>
-                <option value="7.0" className="bg-[#0A0B0F]">Eligible with ≥ 7.0 CGPA</option>
-                <option value="7.5" className="bg-[#0A0B0F]">Eligible with ≥ 7.5 CGPA</option>
-                <option value="8.0" className="bg-[#0A0B0F]">Eligible with ≥ 8.0 CGPA</option>
-              </select>
-            </div>
-
-            {/* Verdict Filter */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <Activity className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={verdictFilter}
-                onChange={(e) => setVerdictFilter(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Filter by match verdict"
-              >
-                <option value="all" className="bg-[#0A0B0F]">All Verdicts</option>
-                <option value="apply" className="bg-[#0A0B0F]">✅ Apply (Tier 1 Fit)</option>
-                <option value="stretch" className="bg-[#0A0B0F]">⚡ Stretch Opportunity</option>
-                <option value="skip" className="bg-[#0A0B0F]">⚠️ Skip (&lt;70% Fit)</option>
-              </select>
-            </div>
-
-            {/* Date Freshness */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <Calendar className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Filter by date posted"
-              >
-                <option value="all" className="bg-[#0A0B0F]">All Dates</option>
-                <option value="24h" className="bg-[#0A0B0F]">Past 24 Hours</option>
-                <option value="3d" className="bg-[#0A0B0F]">Past 3 Days</option>
-                <option value="7d" className="bg-[#0A0B0F]">Past 7 Days</option>
-                <option value="14d" className="bg-[#0A0B0F]">Past 14 Days</option>
-                <option value="30d" className="bg-[#0A0B0F]">Past 30 Days</option>
-              </select>
-            </div>
-
-            {/* Sort Selector */}
-            <div className="flex items-center gap-1.5 h-8 sm:h-9 px-2.5 rounded-full bg-white/5 border border-white/10 text-xs text-[#C9C6BE] hover:border-white/20 transition">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#8C97FF] shrink-0" />
-              <select
-                value={sortBy}
-                onChange={(e: any) => setSortBy(e.target.value)}
-                className="bg-transparent border-0 outline-none text-xs text-[#C9C6BE] cursor-pointer"
-                aria-label="Sort jobs by"
-              >
-                <option value="score" className="bg-[#0A0B0F]">Sort: Highest Fit</option>
-                <option value="newest" className="bg-[#0A0B0F]">Sort: Newest First</option>
-                <option value="oldest" className="bg-[#0A0B0F]">Sort: Oldest First</option>
-                <option value="deadline" className="bg-[#0A0B0F]">Sort: Upcoming Deadline</option>
-                <option value="salary" className="bg-[#0A0B0F]">Sort: Highest Compensation</option>
-              </select>
-            </div>
-
-            {/* Secondary Reset Pill if any criteria active */}
-            {secondaryActiveCount > 0 && (
-              <button
-                onClick={resetSecondaryFilters}
-                className="h-8 sm:h-9 px-3 rounded-full text-xs font-mono uppercase tracking-wider bg-rose-500/15 border border-rose-500/30 text-rose-300 hover:bg-rose-500/25 transition cursor-pointer flex items-center gap-1 shrink-0"
-                title="Reset all detailed criteria filters"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Reset ({secondaryActiveCount})</span>
-              </button>
-            )}
-          </div>
-
-          {/* Row 3: Active Filters Summary Pills & Reset */}
+          {/* Row 4: Active Filters Summary Pills & Reset */}
           {hasActiveFilters && (
             <div className="flex flex-wrap items-center justify-between text-xs text-[#A8A59D] pt-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -1295,16 +1513,16 @@ function JobsFeedDashboard() {
                 )}
 
                 {filterCategory !== 'All' && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/35 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2F3DFF]/15 text-[#C9CCFF] border border-[#2F3DFF]/35 text-[11px]">
                     Category: {filterCategory}
-                    <button onClick={() => setFilterCategory('All')} className="hover:text-indigo-100 cursor-pointer">✕</button>
+                    <button onClick={() => setFilterCategory('All')} className="hover:text-white cursor-pointer">✕</button>
                   </span>
                 )}
 
                 {locationFilter !== 'all' && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/35 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2F3DFF]/15 text-[#C9CCFF] border border-[#2F3DFF]/35 text-[11px]">
                     Location: {locationFilter}
-                    <button onClick={() => setLocationFilter('all')} className="hover:text-indigo-100 cursor-pointer">✕</button>
+                    <button onClick={() => setLocationFilter('all')} className="hover:text-white cursor-pointer">✕</button>
                   </span>
                 )}
 
@@ -1527,6 +1745,24 @@ function JobsFeedDashboard() {
                           <span className={`px-2.5 py-0.5 rounded-full border ${mode.badgeClass}`}>
                             {mode.label}
                           </span>
+                          {(() => {
+                            const ageDays = typeof j?.age_days === 'number'
+                              ? j.age_days
+                              : (() => {
+                                  const raw = j?.posting_date || j?.first_seen_at || j?.fetched_at
+                                  if (!raw) return 0
+                                  const ts = new Date(raw).getTime()
+                                  return Number.isNaN(ts) ? 0 : Math.max(0, Math.floor((Date.now() - ts) / (1000 * 60 * 60 * 24)))
+                                })()
+                            return ageDays > 30 ? (
+                              <span
+                                className="px-2.5 py-0.5 rounded-full border bg-amber-500/10 text-amber-300 border-amber-500/35 text-[11px] font-mono"
+                                title="Posted more than 30 days ago — may be filled or closed"
+                              >
+                                Stale · {ageDays}d
+                              </span>
+                            ) : null
+                          })()}
                           <span className={`px-2.5 py-0.5 rounded-full border ${comp.badgeClass}`}>
                             {comp.display}
                           </span>
@@ -1941,8 +2177,9 @@ function JobsFeedDashboard() {
           onClose={() => setAutoFillModalData(null)}
           onMarkApplied={() => {
             if (autoFillModalData?.id) {
-              setTrackedJobsMap((prev) => ({ ...prev, [autoFillModalData.id]: true }))
+              trackMutation.mutate(autoFillModalData)
             }
+            setAutoFillModalData(null)
           }}
         />
       )}

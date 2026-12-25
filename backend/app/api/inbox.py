@@ -1,9 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, UploadFile, File, Form, Request
 from app.middleware.auth import get_current_user
+from app.middleware.rate_limit import limiter
 from app.models.inbox import UploadInboxRequest, SourceType, InboxSourceStatus, InboxOpportunityStatus, VerificationStatus
 from app.services.job_pipeline import ParseRequest, process_and_store_job
+from app.services.email_sync import (
+    resolve_and_validate_imap_host,
+    fetch_recent_emails_readonly,
+    classify_and_extract_email,
+    apply_email_sync_results,
+)
 from pydantic import BaseModel
-from typing import Literal
+from typing import Literal, Optional
 from app.services.inbox_processor import process_inbox_source
 from app.db.supabase_client import supabase
 from app.utils.security import safe_read_file
@@ -176,6 +183,16 @@ def update_opportunity(opportunity_id: str, req: OpportunityActionRequest, user_
     result = supabase.table("inbox_opportunities").update({"job_id": job_id, "status": InboxOpportunityStatus.RELEVANT.value}).eq("id", opportunity_id).eq("user_id", user_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Opportunity not found")
+    # Instantly score the promoted lead so it appears near the top of the Jobs Feed (never '--')
+    try:
+        from app.services.job_pipeline import run_instant_deterministic_analysis
+        from app.services.jd_parser import parse_job_description
+        p_job = parse_job_description(raw_jd, use_groq=False, deterministic_only=True)
+        p_job.company = opportunity["company"]
+        p_job.role_title = opportunity["role_title"]
+        run_instant_deterministic_analysis(job_id, user_id, p_job, raw_jd)
+    except Exception:
+        pass
     return {"opportunity": result.data[0], "job_id": job_id, "is_duplicate": pipeline_result.get("is_duplicate", False)}
 
 
@@ -350,3 +367,99 @@ def cleanup_ineligible_opportunities(user_id: str = Depends(get_current_user)):
         "deleted_count": len(ids),
         "message": f"Purged {len(ids)} rejected/off-target leads from your workspace."
     }
+
+
+class EmailSyncRequest(BaseModel):
+    provider: Literal["gmail", "outlook", "yahoo", "custom"] = "gmail"
+    email_address: str
+    app_password: str
+    imap_host: Optional[str] = None
+    days_back: int = 14
+    max_emails: int = 40
+    folder: str = "INBOX"
+    skip_sensitive_headers: bool = True
+    dry_run: bool = False
+    enable_campus: bool = True
+    enable_alerts: bool = True
+    enable_tracker: bool = True
+
+
+class RawEmailParseRequest(BaseModel):
+    subject: str = ""
+    sender: str = ""
+    body: str
+    dry_run: bool = False
+
+
+@router.post("/email/sync")
+@limiter.limit("10/minute")
+def sync_mailbox_readonly(
+    request: Request,
+    req: EmailSyncRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Strictly read-only IMAP mailbox sync.
+    App password is used only in-memory for this request and is NEVER stored or logged.
+    """
+    if not req.email_address.strip() or not req.app_password.strip():
+        raise HTTPException(status_code=400, detail="Email address and App Password are required.")
+
+    try:
+        host = resolve_and_validate_imap_host(req.provider, req.imap_host)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        emails = fetch_recent_emails_readonly(
+            host=host,
+            email_address=req.email_address.strip(),
+            app_password=req.app_password,
+            days_back=req.days_back,
+            max_emails=req.max_emails,
+            folder=req.folder,
+            skip_sensitive_headers=req.skip_sensitive_headers,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    classified = [classify_and_extract_email(em, resolve_careers=req.enable_campus) for em in emails]
+    result = apply_email_sync_results(
+        user_id=user_id,
+        classified_emails=classified,
+        dry_run=req.dry_run,
+        enable_campus=req.enable_campus,
+        enable_alerts=req.enable_alerts,
+        enable_tracker=req.enable_tracker,
+    )
+    return result
+
+
+@router.post("/email/parse-raw")
+@limiter.limit("30/minute")
+def parse_raw_email(
+    request: Request,
+    req: RawEmailParseRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """Classifies and processes a single pasted email (no IMAP credentials needed)."""
+    if not req.body.strip() and not req.subject.strip():
+        raise HTTPException(status_code=400, detail="Provide an email subject or body text.")
+
+    email_obj = {
+        "subject": req.subject.strip(),
+        "sender": req.sender.strip(),
+        "date": "",
+        "body_text": req.body.strip(),
+        "body_html": "",
+        "links": [],
+    }
+    classified = [classify_and_extract_email(email_obj, resolve_careers=True)]
+    return apply_email_sync_results(
+        user_id=user_id,
+        classified_emails=classified,
+        dry_run=req.dry_run,
+        enable_campus=True,
+        enable_alerts=True,
+        enable_tracker=True,
+    )

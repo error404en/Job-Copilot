@@ -279,6 +279,30 @@ def process_pending_analyses_task():
     finally:
         gc.collect()
 
+def prune_stale_jobs_task():
+    """
+    Daily background task to prune stale (>30d), past-deadline, and aged generic
+    placeholder jobs while strictly preserving tracked and bookmarked roles.
+    """
+    print("[Scheduler] Running daily stale/expired job cleanup...")
+    try:
+        from app.services.stale_cleanup import prune_stale_jobs
+        result = prune_stale_jobs(
+            user_id=None,
+            max_age_days=30,
+            include_generic_placeholders=True,
+            dry_run=False,
+        )
+        print(
+            f"[Scheduler] Stale cleanup complete: pruned={result['pruned_count']}, "
+            f"protected_kept={result['protected_kept']}, breakdown={result['breakdown']}"
+        )
+    except Exception as e:
+        print(f"[Scheduler] Error in stale job cleanup: {e}")
+    finally:
+        gc.collect()
+
+
 def start_scheduler():
     enable_scheduler = os.getenv("ENABLE_BACKGROUND_SCHEDULER", "true").lower() in ("true", "1", "yes")
     if not enable_scheduler:
@@ -297,6 +321,8 @@ def start_scheduler():
     # Run every 5 minutes
     scheduler.add_job(process_pending_analyses_task, 'interval', minutes=5)
     scheduler.add_job(keep_alive_task, 'interval', minutes=5)
+    # Run daily to prune expired (>30d), past-deadline, and stale generic placeholder listings
+    scheduler.add_job(prune_stale_jobs_task, 'interval', hours=24)
     scheduler.start()
     print("[Scheduler] Background scheduler started!")
 

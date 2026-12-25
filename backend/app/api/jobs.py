@@ -803,6 +803,39 @@ def check_job_cooldown(job_id: str, user_id: str = Depends(get_current_user)):
     job = res.data[0]
     return check_user_cooldown_status(user_id, job.get("company") or "")
 
+class PruneStaleRequest(BaseModel):
+    max_age_days: int = 30
+    include_generic_placeholders: bool = True
+    dry_run: bool = False
+
+
+@router.post("/prune-stale")
+@limiter.limit("20/minute")
+def prune_stale_jobs_route(
+    request: Request,
+    req: PruneStaleRequest = PruneStaleRequest(),
+    user_id: str = Depends(get_current_user),
+):
+    from app.services.stale_cleanup import prune_stale_jobs
+    result = prune_stale_jobs(
+        user_id=user_id,
+        max_age_days=req.max_age_days,
+        include_generic_placeholders=req.include_generic_placeholders,
+        dry_run=req.dry_run,
+    )
+    if req.dry_run:
+        msg = (
+            f"Preview: {result['would_prune_count']} stale/expired jobs would be removed "
+            f"({result['protected_kept']} tracked/bookmarked protected)."
+        )
+    else:
+        msg = (
+            f"Pruned {result['pruned_count']} stale/expired jobs "
+            f"({result['protected_kept']} tracked/bookmarked protected)."
+        )
+    return {**result, "message": msg}
+
+
 @router.get("/{id}")
 def get_job(id: str, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
     validate_uuid(id, "job_id")
@@ -858,11 +891,12 @@ def get_job(id: str, background_tasks: BackgroundTasks, user_id: str = Depends(g
     # Check user-specific cooldown status for this company
     job["cooldown_status"] = check_user_cooldown_status(user_id, job.get("company") or "")
     
-    # Enrich with vital upfront factors (location mode, pay baseline, release age)
+    # Gate eligibility first so freshness_rank_score uses the capped/gated match_score
+    _apply_analysis_and_eligibility_gate(job)
+
+    # Enrich with vital upfront factors (location mode, pay baseline, release age, freshness_rank_score)
     enrich_job_vital_factors(job)
 
-    _apply_analysis_and_eligibility_gate(job)
-            
     return job
 
 @router.post("/parse")
