@@ -45,7 +45,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { Suspense, useState, useMemo, useEffect, useRef } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
+import { useAuth, SignInButton } from '@clerk/nextjs'
 import { useApiClient } from '@/lib/useApiClient'
+import LandingPage from '@/components/landing/LandingPage'
 import AutoFillModal from '@/components/AutoFillModal'
 import CompanyDeepDiveModal from '@/components/CompanyDeepDiveModal'
 import OutreachModal from '@/components/OutreachModal'
@@ -442,6 +444,8 @@ function JobsFeedDashboard() {
   const router = useRouter()
   const queryClient = useQueryClient()
   const { fetch: apiFetch, isLoaded, isSignedIn } = useApiClient()
+  const { isSignedIn: isClerkSignedIn } = useAuth()
+  const demoParam = searchParams.get('demo')
   const { isViewed, markAsViewed, markAsUnviewed, viewedIds } = useViewedJobs()
 
   // Initialize filters from URL query parameters (URL-driven state / Deep Linking)
@@ -545,6 +549,14 @@ function JobsFeedDashboard() {
     if (sortBy !== 'smart') params.set('sort', sortBy)
     if (searchQuery.trim()) params.set('q', searchQuery.trim())
 
+    const inDemo =
+      !isClerkSignedIn &&
+      (demoParam === '1' ||
+        demoParam === 'true' ||
+        (typeof window !== 'undefined' &&
+          ['1', 'true'].includes(new URLSearchParams(window.location.search).get('demo') || '')))
+    if (inDemo) params.set('demo', '1')
+
     const queryStr = params.toString()
     const newUrl = queryStr ? `/?${queryStr}` : '/'
     window.history.replaceState(null, '', newUrl)
@@ -568,7 +580,7 @@ function JobsFeedDashboard() {
         })
       )
     } catch {}
-  }, [entryLevelOnly, filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, sortBy, searchQuery, isInspectorOpen, pageSize])
+  }, [entryLevelOnly, filterCategory, roleTypeFilter, workModeFilter, cgpaFilter, locationFilter, verdictFilter, dateFilter, sortBy, searchQuery, isInspectorOpen, pageSize, isClerkSignedIn, demoParam])
 
   // Listen to browser Back/Forward (popstate)
   useEffect(() => {
@@ -1174,6 +1186,34 @@ function JobsFeedDashboard() {
   return (
     <div className="min-h-screen bg-[#050507] text-[#F3EFE7] font-sans selection:bg-[#2F3DFF]/30">
       <main className="max-w-[1360px] mx-auto px-4 sm:px-8 py-8 flex flex-col gap-7">
+        {/* Live Demo Mode Banner (shown only when signed out) */}
+        {!isClerkSignedIn && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#2F3DFF]/10 border border-[#8C97FF]/30 text-xs sm:text-sm">
+            <div className="flex items-center gap-2.5 text-[#D8DCFF]">
+              <Sparkles className="w-4 h-4 text-[#8C97FF] shrink-0" />
+              <span>
+                <strong className="text-white font-medium">Live Demo Mode</strong> — previewing sample scored roles. Sign in to sync live ATS boards &amp; score against your resume.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <SignInButton mode="modal" forceRedirectUrl="/">
+                <button
+                  type="button"
+                  className="px-3.5 py-1.5 rounded-full bg-[#2F3DFF] hover:bg-[#3D4CFF] text-white text-xs font-semibold transition cursor-pointer"
+                >
+                  Sign in
+                </button>
+              </SignInButton>
+              <Link
+                href="/"
+                className="px-3 py-1.5 rounded-full border border-white/15 text-[#C9C6BE] hover:text-white hover:border-white/30 text-xs transition"
+              >
+                ← Landing
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* Top Header matching JobCopilot Redesign.html */}
         <header className="flex flex-wrap gap-5 items-end justify-between">
           <div className="flex flex-col gap-2">
@@ -2222,17 +2262,21 @@ function JobsFeedDashboard() {
   )
 }
 
+function HomeGate() {
+  const { isSignedIn: isClerkSignedIn } = useAuth()
+  const searchParams = useSearchParams()
+  const isDemo = searchParams.get('demo') === '1' || searchParams.get('demo') === 'true'
+
+  if (!isClerkSignedIn && !isDemo) {
+    return <LandingPage />
+  }
+  return <JobsFeedDashboard />
+}
+
 export default function JobsFeedPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-[#050507] text-[#F3EFE7] flex flex-col items-center justify-center">
-          <RefreshCcw className="w-6 h-6 text-[#8C97FF] animate-spin" />
-          <span className="font-mono text-xs uppercase tracking-wider text-[#A8A59D] mt-3">Loading Jobs Feed...</span>
-        </div>
-      }
-    >
-      <JobsFeedDashboard />
+    <Suspense fallback={<LandingPage />}>
+      <HomeGate />
     </Suspense>
   )
 }

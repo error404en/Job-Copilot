@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
 import { Menu, X, Sparkles } from "lucide-react";
-import { SignInButton, UserButton } from "@clerk/nextjs";
+import { SignInButton, UserButton, useAuth } from "@clerk/nextjs";
 import { useApiClient } from "@/lib/useApiClient";
 
 interface NavItem {
@@ -30,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
 export function Navigation() {
   const pathname = usePathname() || "/";
   const { fetch: apiFetch, isLoaded, isSignedIn } = useApiClient();
+  const { isSignedIn: isClerkSignedIn } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [primaryResumeName, setPrimaryResumeName] = useState<string>("Primary_Resume.pdf");
 
@@ -82,10 +83,10 @@ export function Navigation() {
           <span className="text-[16px] font-semibold tracking-tight">JobCopilot</span>
         </Link>
 
-        {/* Secondary Landing pill only on ultra-wide screens to prevent nav crowding */}
+        {/* Secondary Landing pill visible on standard desktop widths */}
         <Link
           href="/welcome"
-          className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono text-zinc-400 border border-white/10 hover:border-white/20 hover:text-white transition whitespace-nowrap"
+          className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono text-zinc-400 border border-white/10 hover:border-white/20 hover:text-white transition whitespace-nowrap"
         >
           <Sparkles className="w-3 h-3 text-[#8C97FF]" />
           <span>Landing</span>
@@ -99,10 +100,11 @@ export function Navigation() {
       >
         {NAV_ITEMS.map((item) => {
           const active = isRouteActive(item.href);
+          const itemHref = item.href === "/" && !isClerkSignedIn ? "/?demo=1" : item.href;
           return (
             <Link
               key={item.href}
-              href={item.href}
+              href={itemHref}
               className={`nv shrink-0 ${active ? "nvon" : ""}`}
             >
               <span>{item.label}</span>
@@ -145,10 +147,10 @@ export function Navigation() {
 
         {/* User Auth */}
         <div className="flex items-center shrink-0">
-          {isSignedIn ? (
+          {isClerkSignedIn ? (
             <UserButton />
           ) : (
-            <SignInButton mode="modal">
+            <SignInButton mode="modal" forceRedirectUrl="/">
               <button
                 type="button"
                 className="text-xs font-medium text-[#C9C6BE] hover:text-white px-3 py-1.5 rounded-full border border-white/10 hover:border-white/20 transition whitespace-nowrap"
@@ -175,10 +177,11 @@ export function Navigation() {
         <div className="lg:hidden fixed inset-x-0 top-[61px] bg-[#0A0B0F]/98 backdrop-blur-xl border-b border-white/10 p-5 space-y-2 shadow-2xl z-50 max-h-[calc(100vh-61px)] overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const active = isRouteActive(item.href);
+            const itemHref = item.href === "/" && !isClerkSignedIn ? "/?demo=1" : item.href;
             return (
               <Link
                 key={item.href}
-                href={item.href}
+                href={itemHref}
                 onClick={() => setMobileOpen(false)}
                 className={`flex items-center justify-between p-3 rounded-xl text-sm transition ${
                   active ? "bg-[#F3EFE7] text-[#0A0A0C] font-semibold" : "text-[#C9C6BE] hover:bg-white/5 hover:text-white"
