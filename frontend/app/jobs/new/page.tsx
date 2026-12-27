@@ -11,6 +11,9 @@ import { PageHeader } from '@/components/ui/PageHeader'
 const STORAGE_KEY_JOBS_NEW = 'apply_tool_jobs_new_state'
 const STORAGE_KEY_DEEP_DIVE_CACHE = 'apply_tool_deep_dive_cache'
 
+const getRoleKey = (j: any) =>
+  `${(j?.url || '').trim()}|${(j?.role_title || '').trim().toLowerCase()}|${(j?.location || '').trim().toLowerCase()}`
+
 export default function AddJobPage() {
   const router = useRouter()
   const { fetch: apiFetch, isLoaded, isSignedIn } = useApiClient()
@@ -60,9 +63,9 @@ export default function AddJobPage() {
   const [deepDiveExpFilter, setDeepDiveExpFilter] = useState('fresher')
   const [deepDiveSalaryFilter, setDeepDiveSalaryFilter] = useState('all')
   const [trackedJobs, setTrackedJobs] = useState<Record<string, boolean>>({})
-  const [roleScores, setRoleScores] = useState<Record<number, any>>({})
-  const [scoringRoleIdx, setScoringRoleIdx] = useState<number | null>(null)
-  const [analyzingRoleIdx, setAnalyzingRoleIdx] = useState<number | null>(null)
+  const [roleScores, setRoleScores] = useState<Record<string, any>>({})
+  const [scoringRoleKey, setScoringRoleKey] = useState<string | null>(null)
+  const [analyzingRoleKey, setAnalyzingRoleKey] = useState<string | null>(null)
 
   // Screenshot Upload & Clipboard Paste State
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -80,12 +83,17 @@ export default function AddJobPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       })
-      if (!res.ok) throw new Error('Failed to parse job')
-      return res.json()
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(payload.detail || 'Failed to parse job')
+      return payload
     },
     onSuccess: (data) => {
       if (data.job_id) {
         router.push(`/jobs/${data.job_id}`)
+      } else if (data.is_rejected) {
+        setError(data.rejection_reason || 'Job posting was rejected by validator. Try pasting the full JD text.')
+      } else {
+        setError('Could not save this job posting. Please check the text and try again.')
       }
     },
     onError: (err: any) => setError(err.message)
@@ -98,10 +106,12 @@ export default function AddJobPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       })
-      if (!res.ok) throw new Error('Failed to fetch ATS jobs')
-      return res.json()
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(payload.detail || 'Failed to fetch ATS jobs')
+      return payload
     },
     onSuccess: () => {
+      refetchSubscriptions()
       setNotice({ message: 'Started fetching ATS jobs in background. Redirecting to dashboard...', type: 'success' })
       setTimeout(() => router.push('/'), 1200)
     },
@@ -115,8 +125,9 @@ export default function AddJobPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ company_name: companyName })
       })
-      if (!res.ok) throw new Error('Failed to discover ATS')
-      return res.json()
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(payload.detail || 'Failed to discover ATS')
+      return payload
     },
     onSuccess: (data) => {
       if (data.ats_info) {
@@ -139,16 +150,18 @@ export default function AddJobPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
       })
-      if (!res.ok) throw new Error('Research failed')
-      return res.json()
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(payload.detail || 'Research failed')
+      return payload
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables: any) => {
       setResearchData(data)
-      if (typeof window !== 'undefined' && deepDiveCompany) {
+      const cacheKey = (variables?.company_name || deepDiveCompany || '').toLowerCase().trim()
+      if (typeof window !== 'undefined' && cacheKey) {
         try {
           const cacheRaw = sessionStorage.getItem(STORAGE_KEY_DEEP_DIVE_CACHE)
           const cache = cacheRaw ? JSON.parse(cacheRaw) : {}
-          cache[deepDiveCompany.toLowerCase().trim()] = {
+          cache[cacheKey] = {
             researchData: data,
             roleScores: {},
             trackedJobs: {},
@@ -403,7 +416,8 @@ export default function AddJobPage() {
     e.preventDefault()
     setError(null)
     if (!companyToken) return
-    const keywordsArray = targetKeywords ? targetKeywords.split(',').map(k => k.trim()) : undefined
+    const cleaned = targetKeywords.split(',').map(k => k.trim()).filter(Boolean)
+    const keywordsArray = cleaned.length > 0 ? cleaned : undefined
     atsMutation.mutate({ 
       company_tokens: [companyToken.trim()], 
       system: atsSystem, 
@@ -434,7 +448,7 @@ export default function AddJobPage() {
         method: 'POST',
         body: formData
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       
       if (res.status === 429) {
         setError(`⚠️ Rate limit reached: ${data.detail}`)
@@ -444,6 +458,10 @@ export default function AddJobPage() {
       
       if (data.job_id) {
         router.push(`/jobs/${data.job_id}`)
+      } else if (data.is_rejected) {
+        setError(data.rejection_reason || 'Screenshot job posting was rejected by validator. Try a clearer image or paste the full JD text.')
+      } else {
+        setError('Could not save this job posting from the screenshot. Please try pasting the text manually.')
       }
     } catch (err: any) {
       setError(err.message)
@@ -475,12 +493,13 @@ export default function AddJobPage() {
       return
     }
     setIsUrlFetching(true)
+    setError(null)
     setPromoWarning(null)
     try {
       const res = await apiFetch(`/api/jobs/scrape-url?url=${encodeURIComponent(url)}`, {
         method: 'POST',
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       
       if (!res.ok) {
         setError(`Failed to scrape: ${data.detail || 'Site blocked request'}. Please paste the text or screenshot manually.`)
@@ -506,12 +525,14 @@ export default function AddJobPage() {
     }
   }
 
-  const handleTrackDiscoveredJob = async (job: any, idx: number) => {
+  const handleTrackDiscoveredJob = async (job: any, roleKey: string) => {
+    setError(null)
     try {
       const res = await apiFetch('/api/applications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          job_id: roleScores[roleKey]?.job_id || undefined,
           company: deepDiveCompany,
           role_title: job.role_title,
           location: job.location,
@@ -520,27 +541,31 @@ export default function AddJobPage() {
           notes: `Added from Company Deep Dive (${job.source})`
         })
       })
-      if (res.ok) {
-        setTrackedJobs(prev => {
-          const next = { ...prev, [idx]: true }
-          if (typeof window !== 'undefined') {
-            try {
-              const raw = sessionStorage.getItem(STORAGE_KEY_JOBS_NEW)
-              const saved = raw ? JSON.parse(raw) : {}
-              saved.trackedJobs = next
-              sessionStorage.setItem(STORAGE_KEY_JOBS_NEW, JSON.stringify(saved))
-            } catch {}
-          }
-          return next
-        })
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}))
+        setError(errData.detail || 'Failed to track job in tracker.')
+        return
       }
-    } catch (err) {
-      console.error(err)
+      setTrackedJobs(prev => {
+        const next = { ...prev, [roleKey]: true }
+        if (typeof window !== 'undefined') {
+          try {
+            const raw = sessionStorage.getItem(STORAGE_KEY_JOBS_NEW)
+            const saved = raw ? JSON.parse(raw) : {}
+            saved.trackedJobs = next
+            sessionStorage.setItem(STORAGE_KEY_JOBS_NEW, JSON.stringify(saved))
+          } catch {}
+        }
+        return next
+      })
+    } catch (err: any) {
+      setError(err?.message || 'Error tracking job.')
     }
   }
 
-  const handleScoreRole = async (job: any, idx: number) => {
-    setScoringRoleIdx(idx)
+  const handleScoreRole = async (job: any, roleKey: string) => {
+    setScoringRoleKey(roleKey)
+    setError(null)
     try {
       const res = await apiFetch('/api/jobs/quick-score', {
         method: 'POST',
@@ -556,10 +581,10 @@ export default function AddJobPage() {
           required_skills: job.required_skills
         })
       })
-      if (!res.ok) throw new Error('Failed to score role')
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.detail || 'Failed to score role')
       setRoleScores(prev => {
-        const next = { ...prev, [idx]: data }
+        const next = { ...prev, [roleKey]: data }
         if (typeof window !== 'undefined') {
           try {
             const raw = sessionStorage.getItem(STORAGE_KEY_JOBS_NEW)
@@ -582,25 +607,26 @@ export default function AddJobPage() {
     } catch (err: any) {
       setError(err.message || 'Error scoring role.')
     } finally {
-      setScoringRoleIdx(null)
+      setScoringRoleKey(null)
     }
   }
 
-  const handleFullAnalysis = async (job: any, idx: number) => {
+  const handleFullAnalysis = async (job: any, roleKey: string) => {
     // If this role was already scored and has a valid job_id, directly navigate
-    const existingJobId = roleScores[idx]?.job_id
+    const existingJobId = roleScores[roleKey]?.job_id
     if (existingJobId) {
       router.push(`/jobs/${existingJobId}`)
       return
     }
 
-    setAnalyzingRoleIdx(idx)
+    setAnalyzingRoleKey(roleKey)
+    setError(null)
     try {
       const res = await apiFetch('/api/jobs/parse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          raw_jd: job.raw_jd,
+          raw_jd: job.raw_jd || `${job.role_title} at ${deepDiveCompany}\nLocation: ${job.location || 'India'}`,
           source: job.source || 'deep_dive_role',
           source_type: 'deep_dive',
           url: job.url,
@@ -608,13 +634,13 @@ export default function AddJobPage() {
           role_title: job.role_title
         })
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.detail || 'Failed to start full analysis')
       if (data.job_id) {
         setRoleScores(prev => {
           const next = {
             ...prev,
-            [idx]: { ...(prev[idx] || {}), job_id: data.job_id }
+            [roleKey]: { ...(prev[roleKey] || {}), job_id: data.job_id }
           }
           if (typeof window !== 'undefined') {
             try {
@@ -636,14 +662,15 @@ export default function AddJobPage() {
           return next
         })
         router.push(`/jobs/${data.job_id}`)
+      } else if (data.is_rejected) {
+        setError(data.rejection_reason || 'Role posting was rejected by validator and could not be analyzed.')
       } else {
-        setNotice({ message: 'Job analysis queued. Navigating to dashboard...', type: 'success' })
-        setTimeout(() => router.push('/'), 1200)
+        setError('Could not save this role for analysis. Try scoring fit first or open the direct link.')
       }
     } catch (err: any) {
       setError(`Error starting analysis: ${err.message}`)
     } finally {
-      setAnalyzingRoleIdx(null)
+      setAnalyzingRoleKey(null)
     }
   }
 
@@ -1049,7 +1076,7 @@ export default function AddJobPage() {
                     </span>
                     <button 
                       type="button" 
-                      onClick={(e) => { e.stopPropagation(); handleClipboardRead(); }}
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleClipboardRead(); }}
                       className="h-9 px-4 rounded-full bg-white/10 hover:bg-white/15 text-[#F3EFE7] text-xs font-mono uppercase tracking-wider transition border border-white/15 cursor-pointer flex items-center gap-2"
                     >
                       <Copy className="w-3.5 h-3.5 text-[#A8A59D]" />
@@ -1172,25 +1199,25 @@ export default function AddJobPage() {
                     <div className="space-y-4">
                       <div>
                         <strong className="text-[#A8A59D] font-mono uppercase tracking-widest text-[11px] block mb-1">Work Culture</strong>
-                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info.work_culture}</p>
+                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info?.work_culture}</p>
                       </div>
                       <div>
                         <strong className="text-[#A8A59D] font-mono uppercase tracking-widest text-[11px] block mb-1">Work / Life Balance</strong>
-                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info.work_life_balance}</p>
+                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info?.work_life_balance}</p>
                       </div>
                     </div>
                     <div className="space-y-4">
                       <div>
                         <strong className="text-[#A8A59D] font-mono uppercase tracking-widest text-[11px] block mb-1">Compensation Overview</strong>
-                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info.compensation_estimates}</p>
+                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info?.compensation_estimates}</p>
                       </div>
                       <div>
                         <strong className="text-[#A8A59D] font-mono uppercase tracking-widest text-[11px] block mb-1">Perks & Benefits</strong>
-                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info.perks}</p>
+                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info?.perks}</p>
                       </div>
                       <div>
                         <strong className="text-[#A8A59D] font-mono uppercase tracking-widest text-[11px] block mb-1">Bonds / Contracts</strong>
-                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info.bonds_or_contracts}</p>
+                        <p className="text-[#F3EFE7] text-xs leading-relaxed">{researchData.company_info?.bonds_or_contracts}</p>
                       </div>
                     </div>
                   </div>
@@ -1229,14 +1256,32 @@ export default function AddJobPage() {
                       )}
                     </div>
                     {researchData.company_info.interview_process.rounds && (
-                      <div className="space-y-2">
-                        {researchData.company_info.interview_process.rounds.map((round: string, idx: number) => (
-                          <div key={idx} className="flex items-start gap-2.5 text-xs text-[#F3EFE7]">
-                            <span className="w-5 h-5 rounded-full bg-white/10 text-white font-mono text-[11px] flex items-center justify-center shrink-0">
-                              {idx + 1}
-                            </span>
-                            <span>{round}</span>
-                          </div>
+                      Array.isArray(researchData.company_info.interview_process.rounds) ? (
+                        <div className="space-y-2">
+                          {researchData.company_info.interview_process.rounds.map((round: string, idx: number) => (
+                            <div key={idx} className="flex items-start gap-2.5 text-xs text-[#F3EFE7]">
+                              <span className="w-5 h-5 rounded-full bg-white/10 text-white font-mono text-[11px] flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <span>{round}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#F3EFE7] leading-relaxed">
+                          {String(researchData.company_info.interview_process.rounds)}
+                        </p>
+                      )
+                    )}
+                    {Array.isArray(researchData.company_info.interview_process.topics) && researchData.company_info.interview_process.topics.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {researchData.company_info.interview_process.topics.map((topic: string, idx: number) => (
+                          <span
+                            key={idx}
+                            className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/5 text-[#C9C6BE] border border-white/10"
+                          >
+                            {topic}
+                          </span>
                         ))}
                       </div>
                     )}
@@ -1341,19 +1386,20 @@ export default function AddJobPage() {
 
                   {filteredDeepDiveJobs && filteredDeepDiveJobs.length > 0 ? (
                     <div className="grid gap-4">
-                      {filteredDeepDiveJobs.map((j: any, i: number) => {
-                        const isTracked = trackedJobs[i]
-                        const score = roleScores[i]
-                        const isScoringThis = scoringRoleIdx === i
-                        const isAnalyzingThis = analyzingRoleIdx === i
+                      {filteredDeepDiveJobs.map((j: any) => {
+                        const roleKey = getRoleKey(j)
+                        const isTracked = trackedJobs[roleKey]
+                        const score = roleScores[roleKey]
+                        const isScoringThis = scoringRoleKey === roleKey
+                        const isAnalyzingThis = analyzingRoleKey === roleKey
 
                         return (
-                          <div key={i} className="bg-black/40 p-5 rounded-2xl border border-white/15 space-y-4 hover:border-white/30 transition-all duration-300">
+                          <div key={roleKey} className="bg-black/40 p-5 rounded-2xl border border-white/15 space-y-4 hover:border-white/30 transition-all duration-300">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                               <div>
                                 <div className="flex flex-wrap items-center gap-2">
                                   <h3 
-                                    onClick={() => handleFullAnalysis(j, i)}
+                                    onClick={() => handleFullAnalysis(j, roleKey)}
                                     className="font-serif text-lg text-[#F3EFE7] hover:text-[#8C97FF] cursor-pointer transition-colors flex items-center gap-1.5"
                                     title="Click to view full analysis and tailored materials"
                                   >
@@ -1464,7 +1510,7 @@ export default function AddJobPage() {
                                   ) : (
                                     <button 
                                       type="button"
-                                      onClick={() => handleFullAnalysis(j, i)}
+                                      onClick={() => handleFullAnalysis(j, roleKey)}
                                       disabled={isAnalyzingThis}
                                       className="text-[#8C97FF] hover:text-white font-medium hover:underline flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                                     >
@@ -1495,7 +1541,7 @@ export default function AddJobPage() {
                                 {/* Score Fit (Apply or Skip) */}
                                 <button 
                                   type="button" 
-                                  onClick={() => handleScoreRole(j, i)}
+                                  onClick={() => handleScoreRole(j, roleKey)}
                                   disabled={isScoringThis}
                                   className="bg-white/10 hover:bg-white/15 text-[#F3EFE7] border border-white/15 px-3 py-1.5 rounded-full text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                   title="Scores this role against your resume and tells whether to apply or skip"
@@ -1507,7 +1553,7 @@ export default function AddJobPage() {
                                 {/* Track Button */}
                                 <button 
                                   type="button" 
-                                  onClick={() => handleTrackDiscoveredJob(j, i)}
+                                  onClick={() => handleTrackDiscoveredJob(j, roleKey)}
                                   className={`px-3 py-1.5 rounded-full text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-1 cursor-pointer ${
                                     isTracked ? 'bg-[#5EEAA8]/15 text-[#5EEAA8] border border-[#5EEAA8]/30' : 'bg-white/5 hover:bg-white/10 text-[#A8A59D] border border-white/10'
                                   }`}
@@ -1518,7 +1564,7 @@ export default function AddJobPage() {
                                 {/* Full Analysis */}
                                 <button 
                                   type="button" 
-                                  onClick={() => handleFullAnalysis(j, i)}
+                                  onClick={() => handleFullAnalysis(j, roleKey)}
                                   disabled={isAnalyzingThis}
                                   className="bg-white/10 hover:bg-white/15 text-[#F3EFE7] border border-white/15 px-3.5 py-1.5 rounded-full text-xs font-mono uppercase tracking-wider transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                   title="Analyze full JD, view match score breakdown, and generate tailored cover letter"
@@ -1543,16 +1589,23 @@ export default function AddJobPage() {
                     </div>
                   ) : (
                     <div className="text-center py-12 bg-black/40 rounded-2xl border border-white/15">
-                      <p className="text-[#A8A59D] text-sm">No jobs matching your filters.</p>
-                      <button 
-                        onClick={() => {
-                          setDeepDiveLocFilter('all')
-                          setDeepDiveExpFilter('all')
-                        }} 
-                        className="mt-2 text-xs text-[#8C97FF] hover:underline font-mono"
-                      >
-                        Reset filters
-                      </button>
+                      <p className="text-[#A8A59D] text-sm">
+                        {(researchData?.jobs?.length || 0) > 0
+                          ? `No jobs matching your current filters (${researchData.jobs.length} total discovered roles hidden).`
+                          : 'No open roles discovered for this company right now.'}
+                      </p>
+                      {(researchData?.jobs?.length || 0) > 0 && (
+                        <button 
+                          onClick={() => {
+                            setDeepDiveLocFilter('all')
+                            setDeepDiveExpFilter('all')
+                            setDeepDiveSalaryFilter('all')
+                          }} 
+                          className="mt-2 text-xs text-[#8C97FF] hover:underline font-mono cursor-pointer"
+                        >
+                          Reset filters
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1587,6 +1640,7 @@ export default function AddJobPage() {
                   onClick={() => {
                     const input = document.getElementById('autoDetectInput') as HTMLInputElement;
                     if (input && input.value) {
+                      setError(null);
                       discoverAtsMutation.mutate(input.value);
                     }
                   }}
@@ -1610,7 +1664,8 @@ export default function AddJobPage() {
                   <option value="lever" className="bg-[#0A0A0C] text-[#F3EFE7]">Lever</option>
                   <option value="ashby" className="bg-[#0A0A0C] text-[#F3EFE7]">Ashby</option>
                   <option value="smartrecruiters" className="bg-[#0A0A0C] text-[#F3EFE7]">SmartRecruiters</option>
-                  <option value="generic" className="bg-[#0A0A0C] text-[#F3EFE7]">Generic Fallback (Workday/Taleo)</option>
+                  <option value="workday" className="bg-[#0A0A0C] text-[#F3EFE7]">Workday</option>
+                  <option value="generic" className="bg-[#0A0A0C] text-[#F3EFE7]">Generic Fallback (Custom Careers URL)</option>
                 </select>
               </div>
               <div>
@@ -1622,7 +1677,13 @@ export default function AddJobPage() {
                   className="w-full bg-black/40 border border-white/15 text-[#F3EFE7] rounded-xl p-3 placeholder-[#6A6863] text-sm focus:outline-none focus:border-[#8C97FF] transition-all"
                   value={companyToken}
                   onChange={(e) => setCompanyToken(e.target.value)}
-                  placeholder={atsSystem === 'generic' ? "https://company.wd1.myworkdayjobs.com/..." : "e.g. 'stripe' for Lever, 'airbnb' for Greenhouse"}
+                  placeholder={
+                    atsSystem === 'generic'
+                      ? "https://company.com/careers"
+                      : atsSystem === 'workday'
+                      ? "e.g. 'wd5.myworkdayjobs.com/tenant/site' or 'tenant/site'"
+                      : "e.g. 'stripe' for Lever, 'airbnb' for Greenhouse"
+                  }
                   required
                 />
               </div>

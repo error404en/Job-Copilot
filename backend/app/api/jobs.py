@@ -15,7 +15,8 @@ from app.middleware.rate_limit import limiter
 from app.db.supabase_client import supabase
 from app.services.jd_parser import parse_job_description
 from app.services.match_scorer import score_match
-from app.services.job_fetcher import fetch_greenhouse_jobs, fetch_lever_jobs, fetch_ashby_jobs, fetch_smartrecruiters_jobs, fetch_generic_fallback, resolve_redirects_and_detect_promo
+from urllib.parse import urlparse
+from app.services.job_fetcher import fetch_greenhouse_jobs, fetch_lever_jobs, fetch_ashby_jobs, fetch_smartrecruiters_jobs, fetch_workday_jobs, fetch_generic_fallback, resolve_redirects_and_detect_promo
 from app.services.application_prep import generate_cover_letter
 from app.services.tailor import tailor_resume_bullets, generate_targeted_cover_letter, generate_tailored_resume_json
 from app.services.docx_generator import generate_docx_from_structured_resume
@@ -1001,6 +1002,12 @@ def parse_and_score_image(request: Request, background_tasks: BackgroundTasks, f
                 detail="Gemini free-tier rate limit reached (20 image requests/day). Please wait a few minutes and try again, or upgrade your Gemini API plan."
             )
         raise HTTPException(status_code=400, detail=f"Failed to extract text from image: {err_str}")
+
+    if not extracted_text or not extracted_text.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="Could not extract readable job text from this screenshot. Try a clearer image or paste the text manually."
+        )
         
     # 3. Detect and resolve any URLs (such as lnkd.in links in creator posts)
     import re
@@ -1313,8 +1320,18 @@ def fetch_and_analyze_ats(req: FetchAtsRequest, background_tasks: BackgroundTask
                     jobs_to_process = fetch_ashby_jobs(token, req.target_keywords)
                 elif req.system == "smartrecruiters":
                     jobs_to_process = fetch_smartrecruiters_jobs(token, req.target_keywords)
+                elif req.system == "workday":
+                    jobs_to_process = fetch_workday_jobs(token, req.target_keywords)
                 elif req.system == "generic":
-                    jobs_to_process = fetch_generic_fallback(token, req.target_keywords)
+                    parsed_host = (urlparse(token).hostname or "").lower()
+                    if parsed_host.startswith("www."):
+                        parsed_host = parsed_host[4:]
+                    inferred_company = parsed_host.split(".")[0].title() if parsed_host else "Company"
+                    jobs_to_process = fetch_generic_fallback(
+                        token,
+                        company_name=inferred_company,
+                        target_keywords=req.target_keywords,
+                    )
                 else:
                     logger.error("Unsupported bulk ATS system '%s' for token '%s'", req.system, token)
                     continue

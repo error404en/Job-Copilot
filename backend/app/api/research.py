@@ -384,6 +384,8 @@ def _discover_company_jobs_and_ats(company_name: str, target_keywords: Optional[
             careers_url = known.careers_url
         if progress is not None:
             progress["careers_url"], progress["ats_info"] = careers_url, ats_info
+            if discovered_jobs:
+                progress["jobs"] = list(discovered_jobs)
     else:
         # 1. Discover Official Careers URL and ATS
         discovery = discover_careers_url_and_ats(company_name)
@@ -431,6 +433,8 @@ def _discover_company_jobs_and_ats(company_name: str, target_keywords: Optional[
                     discovered_jobs = fetch_workday_jobs(token, keywords)
             except Exception as e:
                 print(f"Failed to fetch jobs from discovered ATS {system} for {token}: {e}")
+            if progress is not None and discovered_jobs:
+                progress["jobs"] = list(discovered_jobs)
 
         # Tier 3: If no ATS found OR ATS returned 0 jobs -> Generic Fast Scraper Fallback on careers URL
         if not discovered_jobs and careers_url:
@@ -440,6 +444,8 @@ def _discover_company_jobs_and_ats(company_name: str, target_keywords: Optional[
                 discovered_jobs = fetch_generic_fallback(careers_url, company_name, keywords)
             except Exception as pf_e:
                 print(f"[DeepDive] Generic fallback failed: {pf_e}")
+            if progress is not None and discovered_jobs:
+                progress["jobs"] = list(discovered_jobs)
 
         # Tier 4: Startup Job Board Search Fallback (Wellfound, Instahyre, etc.)
         # Only real postings that are actually about this company are kept - no generic
@@ -530,6 +536,8 @@ def _discover_company_jobs_and_ats(company_name: str, target_keywords: Optional[
         return 4      # Lowest Priority: Senior abroad without relocation
 
     valid_discovered.sort(key=_fresher_loc_priority)
+    if progress is not None:
+        progress["jobs"] = list(valid_discovered)
     return valid_discovered, careers_url, ats_info
 
 
